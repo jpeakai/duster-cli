@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Saved presets quote strings with double quotes.
 - `--json` output is written by `serde_json`, replacing a hand-written writer. It is now a single line, and the keys of each object are in alphabetical order. Field names, values and row order are unchanged.
 - The dependency policy changed from "no third-party crates" to "`std` first, and a crate only for a fundamental primitive". duster now depends on two crates directly and ten in total.
+- `duster | head` now exits 0 when the reader closes the pipe, where it used to die from SIGPIPE (status 141 in a shell). The write error is handled as ripgrep handles it, and the hand-declared `signal` binding is gone: the crate contains no `unsafe`.
 
 ### Added
 
