@@ -108,7 +108,7 @@ Pull requests are squash merged *(defaulted)*.
 
 | Event | What follows |
 |---|---|
-| Pull request merged | The issue closes through `Closes #<n>`; delete the remote and local branch |
+| Pull request merged | The issue closes through `Closes #<n>`; GitHub deletes the remote branch itself; delete the local branch |
 | Pull request closed unmerged | The issue stays open; keep the branch until the Maintainer decides |
 | Issue closed without a pull request | Delete its branch only if it holds no commit missing from `origin/main` |
 
@@ -118,10 +118,11 @@ Cleanup commands, in order:
 git fetch --prune origin
 git switch main
 git merge --ff-only origin/main
-git push origin --delete DSTR-<n>-<slug>     # only if the remote branch still exists
 git branch -D DSTR-<n>-<slug>
 ```
 
+The repository deletes a branch on merge, so a remote branch is deleted by hand only if it predates that setting.
+Local branches whose pull request merged are always cleaned up.
 `git branch -D` is allowed only for a squash-merged branch whose pull request holds every local commit.
 Check with `gh pr view <pr> --json commits` against `git log origin/main..DSTR-<n>-<slug>`.
 Never force a worktree removal.
@@ -135,7 +136,6 @@ Cleanup plan template:
 
 ### DSTR-12-retry-failed-uploads (PR #14, merged)
 
-- Remote branch: `git push origin --delete DSTR-12-retry-failed-uploads`
 - Local branch: `git branch -D DSTR-12-retry-failed-uploads` (force: squash merged, PR #14 holds all 3 local commits)
 
 Approve running exactly these commands?
