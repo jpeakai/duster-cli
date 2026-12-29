@@ -22,7 +22,7 @@ COVERAGE_MIN := 80
 COV_DIR := tmp/coverage
 
 .DEFAULT_GOAL := help
-.PHONY: help setup build test test-intel fmt fmt-check lint coverage audit bench check install dist version clean
+.PHONY: help setup build lock test test-intel fmt fmt-check lint coverage audit bench check install dist version clean
 
 help: ## List the documented targets.
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "%-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -34,6 +34,10 @@ setup: ## Install the pinned toolchain with rustfmt, clippy, llvm-tools and both
 
 build: ## Build the optimised binary at target/release/duster.
 	$(CARGO) build --release --locked
+
+lock: ## Refresh Cargo.lock after changing Cargo.toml (every other target refuses to).
+	$(CARGO) update --workspace
+
 
 test: ## Run unit and end-to-end tests (fixtures land in tmp/test-fixtures).
 	$(CARGO) test --locked

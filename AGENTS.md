@@ -16,6 +16,7 @@ Run every command from the project root, through the Makefile. Never `cd` away f
 | `make coverage` | Unit tests with the 80% line coverage gate |
 | `make test` | Unit and end-to-end tests |
 | `make audit` | Checks `Cargo.lock` against the RustSec advisory database |
+| `make lock` | Refreshes `Cargo.lock` after `Cargo.toml` changes |
 | `make bench` | Times each scan mode over a generated tree |
 | `make install` | Builds a release binary into `~/.work/bin` |
 | `make dist` | Builds both release tarballs and `checksums.txt` |

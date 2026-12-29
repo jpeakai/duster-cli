@@ -80,13 +80,13 @@ Switches take an optional `=false` to override a preset: `--json=false`.
 ## JSON output
 
 ```json
-{"path":"/Users/me/code","view":"flat","gitignored":"only","sort":"size",
- "total_bytes":98357346304,"total_files":1749700,"errors":0,"rows":[
-{"path":"maps/data/","kind":"dir","bytes":24803999744,"files":17613,"depth":2,"gitignored":true},
-{"path":".","kind":"more","bytes":1181116,"files":53,"depth":1,"gitignored":false,"hidden":4}
-]}
+{"errors":0,"gitignored":"only","path":"/Users/me/code","rows":[
+ {"bytes":24803999744,"depth":2,"files":17613,"gitignored":true,"kind":"dir","path":"maps/data/"},
+ {"bytes":1181116,"depth":1,"files":53,"gitignored":false,"hidden":4,"kind":"more","path":"."}
+],"sort":"size","total_bytes":98357346304,"total_files":1749700,"view":"flat"}
 ```
 
+- The real output is one line; it is wrapped here to read. Keys within an object are in alphabetical order, and rows keep their display order. Read fields by name, never by position.
 - `total_bytes`, `total_files`: everything counted under the root, after the gitignore mode and excludes. Not affected by `--top` or `--min-size`.
 - `errors`: paths that could not be read. Non-zero means exit status 1.
 - `rows[].path`: relative to the top-level `path`. Directories end in `/`. `.` is the root.

@@ -45,7 +45,7 @@ Issues are written `DSTR-<n>`.
 
 ## Releasing
 
-1. Set `version` in `Cargo.toml` and run `make build` to refresh `Cargo.lock`.
+1. Set `version` in `Cargo.toml` and run `make lock` to refresh `Cargo.lock`.
 2. Move the changelog entries under the new version heading.
 3. Commit, then push a matching tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
 
