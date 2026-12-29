@@ -53,4 +53,4 @@ Run every command from the project root, through the Makefile. Never `cd` away f
 - **How code is written:** [CODING_STANDARDS.md](CODING_STANDARDS.md).
 - **How a change gets accepted:** [CONTRIBUTING.md](CONTRIBUTING.md), including the pull request size rule and release steps.
 - **How work is tracked:** [TICKETING.md](TICKETING.md). GitHub issues, written `DSTR-<n>`.
-- **Decisions:** no ADR surface exists yet. Once `ADRs.md` exists, check existing decisions before raising an open question, and skip superseded ones.
+- **Decisions:** this project keeps no ADR surface. Past decisions are in `CHANGELOG.md`, [CODING_STANDARDS.md](CODING_STANDARDS.md) and closed GitHub issues; check them before raising an open question.

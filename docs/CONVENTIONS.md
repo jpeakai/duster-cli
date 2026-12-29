@@ -11,7 +11,7 @@ Unmarked lines describe what the repo already did.
 - **Flavour:** standard
 - **Docs taxonomy:** flat topic files under `docs/`, kebab-case *(defaulted; only this file exists so far)*. The README carries the user-facing reference until it outgrows two screens.
 - **Glossary:** `GLOSSARY.md` at root in the librarian glossary shape: relationship diagram, one alphabetical H2 per Title Case term, new terms added in the same change *(defaulted)*.
-- **ADR layout:** single-file `ADRs.md` log at root, superseded records in a sibling `ADRs-superseded.md` *(defaulted; the surface does not exist yet, create it with `/adr setup`)*.
+- **ADR layout:** none. The Maintainer has declined an ADR surface for this project; decisions are recorded in `CHANGELOG.md`, `CODING_STANDARDS.md` and GitHub issues.
 - **Agent files:** `AGENTS.md` canonical at root; the `CLAUDE.md` beside it holds only `@AGENTS.md`. No nested pairs: no subtree has rules of its own.
 - **Changelog:** Keep a Changelog at root, SemVer.
 - **Ticketing:** `TICKETING.md` at root; GitHub issues, prefix `DSTR-`.
@@ -30,10 +30,9 @@ This table is the misplacement oracle: content that does not match its row's cha
 | `TICKETING.md` | How work is tracked: issue prefix, branches, pull requests, cleanup | Contributors and Agents | The ticketing workflow changes |
 | `AGENTS.md` | Agent commands, layout, hard boundaries and pointers; no restated conventions | Agents | Commands or hard boundaries change |
 | `CLAUDE.md` | Exactly `@AGENTS.md`, nothing else | Claude Code | Never |
-| `ADRs.md` | Accepted decisions and their lenses *(missing: run `/adr setup`)* | Both | A binding decision is made |
 | `GLOSSARY.md` | Ubiquitous language: one canonical term per concept | Both | A domain term enters code or conversation |
 | `CHANGELOG.md` | What changed in each release, for someone upgrading | Users | Anything a user would notice ships |
-| `SECURITY.md` | How to report a vulnerability *(missing)* | Users | The reporting route changes |
+| `SECURITY.md` | How to report a vulnerability and which versions are supported | Users | The reporting route changes |
 | `LICENSE` | The licence text | Everyone | Never |
 | `docs/CONVENTIONS.md` | This file: the documentation dialect | Both | A doc is added, moved or re-chartered |
 | `examples/presets/` | Runnable preset files that double as format reference | Users | A preset key is added or changes meaning |
@@ -48,7 +47,6 @@ This table is the misplacement oracle: content that does not match its row's cha
 
 ## Pointers
 
-- ADR surface: `ADRs.md` (not created yet)
 - Docs site source: none
 - Glossary: `GLOSSARY.md`
 - Ticketing: `TICKETING.md`
@@ -56,7 +54,6 @@ This table is the misplacement oracle: content that does not match its row's cha
 ## Required cross-links
 
 - Root AGENTS.md to this file.
-- Root AGENTS.md to the ADR surface, once it exists, with "check existing decisions before raising an open question, and skip superseded ones".
 - Root AGENTS.md to GLOSSARY.md with both standing instructions: use canonical terms for all naming; add new domain terms in the same change.
 - README to CONTRIBUTING.
 - CONTRIBUTING to CODING_STANDARDS.md, and root AGENTS.md to CODING_STANDARDS.md.
@@ -65,5 +62,4 @@ This table is the misplacement oracle: content that does not match its row's cha
 ## Split/merge triggers
 
 - The README's usage and flag reference moves to `docs/usage.md` when the README passes two screens of reference or ten topics.
-- `ADRs.md` becomes file-per-decision when it passes about 15 decisions.
 - A second language entering the repo gets its own section in `CODING_STANDARDS.md`.

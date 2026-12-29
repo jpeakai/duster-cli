@@ -28,13 +28,11 @@ flowchart LR
     SRB["Source Build"]:::pipeline
 
     DIA["Dialect"]:::record
-    DRC["Decision Record"]:::record
     PRE["Preset"]:::record
 
     MNT -- states --> REQ
     REQ -- binds --> AGT
-    DRC -- records --> REQ
-    DIA -- declares where --> DRC
+    DIA -- binds --> AGT
     ASK -- instructs --> AGT
     PRE -- stores --> SET
     SET -- configures --> SCN
@@ -71,12 +69,6 @@ The instructions for an Agent using the CLI, compiled into the binary from `src/
 
 A file's length in bytes, as opposed to the disk blocks it occupies.
 The `apparent` Setting switches a Scan to it.
-
-## Decision Record
-
-One accepted decision in the ADR surface.
-An Agent never rewrites it on its own initiative; a later Decision Record supersedes it through a typed relation.
-The Maintainer may amend, merge or remove Decision Records to keep the set concise.
 
 ## Dialect
 
