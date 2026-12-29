@@ -169,12 +169,14 @@ It checks only when you run it. Duster never phones home on its own.
 ## Development
 
 ```sh
-make check   # format check, clippy, unit and end-to-end tests
-make build   # target/release/duster
+make setup   # the pinned toolchain (Rust 1.101.0, also the minimum supported version)
+make check   # format check, lint, 80% unit-test coverage gate, all tests
+make bench   # time each scan mode over a generated 80,000-file tree
 make dist    # both architectures plus checksums.txt, as CI releases them
 ```
 
-A release is a tag: set `version` in `Cargo.toml`, then push the matching `vX.Y.Z` tag.
+Every lint is an error, including a cognitive complexity limit of 15 per function.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the house rules and the release steps, and [CHANGELOG.md](CHANGELOG.md) for what changed.
 
 ## License
 

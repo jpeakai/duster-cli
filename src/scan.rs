@@ -114,11 +114,11 @@ pub fn scan(root: &Path, opts: &Options) -> Result<Scan, String> {
         gitignore::version()?;
         // A root holding `.git` is picked up by the walk like any other
         // repository; only a root *inside* one needs asking about here.
-        if fs::symlink_metadata(root.join(".git")).is_err() {
-            if let Some((set, ignored)) = gitignore::enclosing(root)? {
-                root_repo = Some(Arc::new(set));
-                root_ignored = ignored;
-            }
+        if fs::symlink_metadata(root.join(".git")).is_err()
+            && let Some((set, ignored)) = gitignore::enclosing(root)?
+        {
+            root_repo = Some(Arc::new(set));
+            root_ignored = ignored;
         }
     }
     let root_node = Node {
@@ -156,7 +156,7 @@ pub fn scan(root: &Path, opts: &Options) -> Result<Scan, String> {
         hardlinks: Mutex::new(HashSet::new()),
     };
     let threads = std::thread::available_parallelism()
-        .map_or(4, |n| n.get())
+        .map_or(4, std::num::NonZero::get)
         .min(8);
     std::thread::scope(|s| {
         for _ in 0..threads {
@@ -171,7 +171,7 @@ pub fn scan(root: &Path, opts: &Options) -> Result<Scan, String> {
 
     // Children are always created after their parent, so one reverse pass
     // rolls every subtree up.
-    for n in nodes.iter_mut() {
+    for n in &mut nodes {
         n.total_bytes = n.direct_bytes;
         n.total_files = n.direct_files;
     }
@@ -251,102 +251,124 @@ fn excluded(ctx: &Ctx, dir: &Path, name: &str) -> bool {
     })
 }
 
+/// Reads one directory and classifies each entry. Runs without any lock.
 fn process(ctx: &Ctx, item: &Item) -> Outcome {
-    let opts = ctx.opts;
     let mut out = Outcome {
         repo: item.repo.clone(),
         ..Outcome::default()
     };
+    let Some(entries) = read_entries(item, &mut out.errors) else {
+        return out;
+    };
+    let rel = enter_repository(ctx, item, &entries, &mut out);
+    for entry in entries {
+        visit(ctx, item, &rel, &entry, &mut out);
+    }
+    let top = ctx.opts.top;
+    if out.files.len() > top {
+        out.files
+            .sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
+        out.files.truncate(top);
+    }
+    out
+}
+
+/// `None` when the directory itself cannot be read; unreadable individual
+/// entries are reported and skipped.
+fn read_entries(item: &Item, errors: &mut Vec<String>) -> Option<Vec<fs::DirEntry>> {
     let reader = match fs::read_dir(&item.path) {
         Ok(r) => r,
         Err(e) => {
-            out.errors.push(format!("{}: {e}", item.path.display()));
-            return out;
+            errors.push(format!("{}: {e}", item.path.display()));
+            return None;
         }
     };
     let mut entries = Vec::new();
     for entry in reader {
         match entry {
             Ok(e) => entries.push(e),
-            Err(e) => out.errors.push(format!("{}: {e}", item.path.display())),
+            Err(e) => errors.push(format!("{}: {e}", item.path.display())),
         }
     }
+    Some(entries)
+}
 
-    // Entering a repository (or a nested one) swaps the ignore context.
-    let mut rel = item.rel.clone();
-    let consult_git = opts.gitignored != GitMode::Include && !item.in_ignored;
-    if consult_git && entries.iter().any(|e| e.file_name() == ".git") {
-        rel.clear();
-        out.repo = match gitignore::ignored_paths(&item.path) {
-            Ok(set) => Some(Arc::new(set)),
-            Err(e) => {
-                out.errors.push(e);
-                None
-            }
-        };
+/// Entering a repository (or a nested one) swaps the ignore context.
+/// Returns this directory's path inside the repository now in force.
+fn enter_repository(
+    ctx: &Ctx,
+    item: &Item,
+    entries: &[fs::DirEntry],
+    out: &mut Outcome,
+) -> Vec<u8> {
+    let consult_git = ctx.opts.gitignored != GitMode::Include && !item.in_ignored;
+    if !consult_git || !entries.iter().any(|e| e.file_name() == ".git") {
+        return item.rel.clone();
     }
-
-    let keep_files = !opts.flat && item.depth < opts.depth;
-    for entry in entries {
-        let os_name = entry.file_name();
-        let name = os_name.to_string_lossy().into_owned();
-        if !opts.exclude.is_empty() && excluded(ctx, &item.path, &name) {
-            continue;
+    out.repo = match gitignore::ignored_paths(&item.path) {
+        Ok(set) => Some(Arc::new(set)),
+        Err(e) => {
+            out.errors.push(e);
+            None
         }
-        let meta = match entry.metadata() {
-            Ok(m) => m,
-            Err(e) => {
-                out.errors.push(format!("{}: {e}", entry.path().display()));
-                continue;
-            }
+    };
+    Vec::new()
+}
+
+/// Whether git ignores the entry at `key` (its path inside the repository).
+/// Git lists a wholly ignored directory with a trailing `/`.
+fn is_ignored(repo: Option<&IgnoreSet>, key: &mut Vec<u8>, is_dir: bool) -> bool {
+    let Some(set) = repo else {
+        return false;
+    };
+    if set.contains(key.as_slice()) {
+        return true;
+    }
+    key.push(b'/');
+    let hit = is_dir && set.contains(key.as_slice());
+    key.pop();
+    hit
+}
+
+fn visit(ctx: &Ctx, item: &Item, rel: &[u8], entry: &fs::DirEntry, out: &mut Outcome) {
+    let opts = ctx.opts;
+    let os_name = entry.file_name();
+    let name = os_name.to_string_lossy().into_owned();
+    if !opts.exclude.is_empty() && excluded(ctx, &item.path, &name) {
+        return;
+    }
+    let meta = match entry.metadata() {
+        Ok(m) => m,
+        Err(e) => {
+            out.errors.push(format!("{}: {e}", entry.path().display()));
+            return;
+        }
+    };
+    let mut key = rel.to_vec();
+    key.extend_from_slice(os_name.as_bytes());
+    let ignored = item.in_ignored || is_ignored(out.repo.as_ref(), &mut key, meta.is_dir());
+    let counted = counts(opts.gitignored, ignored);
+
+    if meta.is_dir() {
+        if !opts.cross_device && meta.dev() != ctx.root_dev {
+            return;
+        }
+        key.push(b'/');
+        // --apparent sums file lengths only; a directory's own length is
+        // filesystem bookkeeping, not content.
+        let own_bytes = if counted && !opts.apparent {
+            meta.blocks() * 512
+        } else {
+            0
         };
-        let is_dir = meta.is_dir();
-        let mut key = rel.clone();
-        key.extend_from_slice(os_name.as_bytes());
-        let ignored = item.in_ignored
-            || out.repo.as_ref().is_some_and(|set| {
-                if set.contains(&key) {
-                    return true;
-                }
-                key.push(b'/');
-                let hit = is_dir && set.contains(&key);
-                key.pop();
-                hit
-            });
-        let counted = counts(opts.gitignored, ignored);
-
-        if is_dir {
-            if !opts.cross_device && meta.dev() != ctx.root_dev {
-                continue;
-            }
-            key.push(b'/');
-            out.children.push(Child {
-                name,
-                path: entry.path(),
-                // --apparent sums file lengths only; a directory's own
-                // length is filesystem bookkeeping, not content.
-                own_bytes: if counted && !opts.apparent {
-                    meta.blocks() * 512
-                } else {
-                    0
-                },
-                ignored,
-                rel: key,
-            });
-            continue;
-        }
-        if !counted {
-            continue;
-        }
-        if meta.nlink() > 1
-            && !ctx
-                .hardlinks
-                .lock()
-                .unwrap()
-                .insert((meta.dev(), meta.ino()))
-        {
-            continue;
-        }
+        out.children.push(Child {
+            name,
+            path: entry.path(),
+            own_bytes,
+            ignored,
+            rel: key,
+        });
+    } else if counted && first_link(ctx, &meta) {
         let bytes = if opts.apparent {
             meta.len()
         } else {
@@ -354,7 +376,7 @@ fn process(ctx: &Ctx, item: &Item) -> Outcome {
         };
         out.direct_bytes += bytes;
         out.direct_files += 1;
-        if keep_files {
+        if !opts.flat && item.depth < opts.depth {
             out.files.push(FileEntry {
                 name,
                 bytes,
@@ -362,10 +384,163 @@ fn process(ctx: &Ctx, item: &Item) -> Outcome {
             });
         }
     }
-    if out.files.len() > opts.top {
-        out.files
-            .sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
-        out.files.truncate(opts.top);
+}
+
+/// False for a hard link to a file that has already been counted.
+fn first_link(ctx: &Ctx, meta: &fs::Metadata) -> bool {
+    meta.nlink() == 1
+        || ctx
+            .hardlinks
+            .lock()
+            .unwrap()
+            .insert((meta.dev(), meta.ino()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutil;
+
+    fn options(settings: &[(&str, &str)]) -> Options {
+        let mut opts = Options::default();
+        opts.set("apparent", "true").unwrap();
+        opts.set("exclude", ".git").unwrap();
+        for (k, v) in settings {
+            opts.set(k, v).unwrap();
+        }
+        opts
     }
-    out
+
+    fn node<'a>(scan: &'a Scan, name: &str) -> &'a Node {
+        scan.nodes
+            .iter()
+            .find(|n| n.name == name)
+            .unwrap_or_else(|| panic!("no node named {name}"))
+    }
+
+    #[test]
+    fn include_counts_everything_and_rolls_up() {
+        let root = testutil::fixture("scan-include");
+        let scan = scan(&root, &options(&[])).unwrap();
+        assert!(scan.errors.is_empty(), "{:?}", scan.errors);
+        assert_eq!(scan.nodes[0].total_bytes, 8427);
+        assert_eq!(scan.nodes[0].total_files, 58);
+        assert_eq!(scan.nodes[0].direct_bytes, 520, "debug.log + .gitignore");
+        assert_eq!(node(&scan, "nested").total_bytes, 4307);
+        assert_eq!(node(&scan, "node_modules").total_files, 2);
+        assert_eq!(node(&scan, "many").direct_files, 50);
+        assert!(
+            !node(&scan, "node_modules").ignored_root,
+            "git not consulted"
+        );
+    }
+
+    #[test]
+    fn only_counts_what_each_repository_ignores() {
+        let root = testutil::fixture("scan-only");
+        let scan = scan(&root, &options(&[("gitignored", "only")])).unwrap();
+        assert_eq!(scan.nodes[0].total_bytes, 7500);
+        assert_eq!(scan.nodes[0].total_files, 4);
+        assert_eq!(scan.nodes[0].direct_bytes, 500, "debug.log only");
+        let modules = node(&scan, "node_modules");
+        assert!(modules.ignored_root && modules.in_ignored);
+        let inner = node(&scan, "a");
+        assert!(inner.in_ignored && !inner.ignored_root);
+        assert!(
+            node(&scan, "build").ignored_root,
+            "nested repository's rule"
+        );
+        assert_eq!(node(&scan, "src").total_bytes, 0);
+    }
+
+    #[test]
+    fn exclude_drops_what_is_ignored() {
+        let root = testutil::fixture("scan-exclude");
+        let scan = scan(&root, &options(&[("gitignored", "exclude")])).unwrap();
+        assert_eq!(scan.nodes[0].total_bytes, 927);
+        assert_eq!(scan.nodes[0].total_files, 54);
+        assert_eq!(node(&scan, "node_modules").total_bytes, 0);
+        assert_eq!(node(&scan, "nested").total_bytes, 307);
+    }
+
+    #[test]
+    fn a_root_inside_an_ignored_directory_is_wholly_ignored() {
+        let root = testutil::fixture("scan-inside");
+        let inside = root.join("node_modules/a");
+        let only = scan(&inside, &options(&[("gitignored", "only")])).unwrap();
+        assert_eq!(only.nodes[0].total_bytes, 1000);
+        assert!(only.nodes[0].ignored_root);
+        let exclude = scan(&inside, &options(&[("gitignored", "exclude")])).unwrap();
+        assert_eq!(exclude.nodes[0].total_bytes, 0);
+    }
+
+    #[test]
+    fn excludes_match_names_or_paths_below_the_root() {
+        let root = testutil::fixture("scan-excludes");
+        let by_name = scan(&root, &options(&[("exclude", "*.js")])).unwrap();
+        assert_eq!(by_name.nodes[0].total_bytes, 8427 - 3000);
+        let by_path = scan(&root, &options(&[("exclude", "node_modules/a")])).unwrap();
+        assert_eq!(by_path.nodes[0].total_bytes, 8427 - 1000);
+        assert!(by_path.nodes.iter().all(|n| n.name != "a"));
+    }
+
+    #[test]
+    fn hard_links_count_once() {
+        let root = testutil::scratch("scan-hardlinks");
+        testutil::fill(&root, "original", 700);
+        fs::hard_link(root.join("original"), root.join("alias")).unwrap();
+        let scan = scan(&root, &options(&[])).unwrap();
+        assert_eq!(scan.nodes[0].total_bytes, 700);
+        assert_eq!(scan.nodes[0].total_files, 1);
+    }
+
+    #[test]
+    fn block_sizes_are_at_least_the_file_lengths() {
+        let root = testutil::scratch("scan-blocks");
+        testutil::fill(&root, "sub/file", 5000);
+        let mut opts = Options::default();
+        let blocks = scan(&root, &opts).unwrap().nodes[0].total_bytes;
+        opts.set("apparent", "true").unwrap();
+        let apparent = scan(&root, &opts).unwrap().nodes[0].total_bytes;
+        assert_eq!(apparent, 5000);
+        assert!(blocks >= apparent && blocks % 512 == 0, "{blocks}");
+    }
+
+    #[test]
+    fn the_tree_keeps_only_the_largest_files_per_directory() {
+        let root = testutil::fixture("scan-top");
+        let opts = options(&[("depth", "2"), ("top", "3")]);
+        let scan = scan(&root, &opts).unwrap();
+        let many = node(&scan, "many");
+        assert_eq!(many.files.len(), 3, "truncated to --top");
+        assert_eq!(many.direct_files, 50, "but every file is counted");
+        let flat = super::scan(&root, &options(&[("flat", "true")])).unwrap();
+        assert!(flat.nodes.iter().all(|n| n.files.is_empty()));
+    }
+
+    #[test]
+    fn unreadable_directories_are_reported_not_fatal() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = testutil::scratch("scan-unreadable");
+        testutil::fill(&root, "open/file", 100);
+        testutil::fill(&root, "locked/file", 100);
+        let locked = root.join("locked");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        let result = scan(&root, &options(&[]));
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        let scan = result.unwrap();
+        assert_eq!(scan.errors.len(), 1, "{:?}", scan.errors);
+        assert!(scan.errors[0].contains("locked"), "{:?}", scan.errors);
+        assert_eq!(scan.nodes[0].total_bytes, 100);
+    }
+
+    #[test]
+    fn the_root_must_be_a_readable_directory() {
+        let root = testutil::scratch("scan-root");
+        testutil::fill(&root, "file", 1);
+        let opts = Options::default();
+        assert!(scan(&root.join("missing"), &opts).is_err());
+        let err = scan(&root.join("file"), &opts).err().unwrap();
+        assert!(err.contains("not a directory"), "{err}");
+    }
 }

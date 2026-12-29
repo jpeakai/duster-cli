@@ -1,5 +1,5 @@
-# Format, lint and test on every push and pull request. macOS only: duster
-# refuses to compile anywhere else.
+# Every push and pull request. macOS only: duster refuses to compile
+# anywhere else. All jobs drive the Makefile, the same as a developer does.
 name: ci
 
 on:
@@ -10,10 +10,43 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same branch makes the older run pointless.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  # The pinned toolchain is also the minimum supported Rust version, so
+  # this job is what verifies `rust-version` in Cargo.toml.
   check:
+    name: check (pinned toolchain, Apple Silicon)
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Check
+      - name: Install the pinned toolchain
+        run: make setup
+      - name: Format, lint, unit coverage gate, all tests
         run: make check
+
+  # The release ships an x86_64 binary; run the tests on real Intel
+  # hardware rather than only cross-compiling it.
+  intel:
+    name: test (Intel)
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the pinned toolchain
+        run: make setup
+      - name: Tests
+        run: make test
+
+  # Early warning of what the next stable Rust will break.
+  beta:
+    name: test (beta toolchain)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the beta toolchain
+        run: make setup TOOLCHAIN=beta
+      - name: Tests
+        run: make test TOOLCHAIN=beta

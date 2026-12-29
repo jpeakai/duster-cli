@@ -1,0 +1,3 @@
+# Enforced by `clippy::cognitive_complexity = "deny"` in Cargo.toml.
+# Clippy's default is 25; duster holds every function to 15.
+cognitive-complexity-threshold = 15

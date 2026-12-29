@@ -196,7 +196,7 @@ fn parse_scan(args: &[String]) -> Result<Command, String> {
             (false, Some(_)) => {
                 return Err(format!(
                     "short flags cannot be combined ({arg:?}); write them separately"
-                ))
+                ));
             }
         };
         match found.long {
@@ -223,7 +223,7 @@ mod tests {
     use crate::options::{GitMode, Sort};
 
     fn scan(args: &[&str]) -> Result<ScanArgs, String> {
-        let owned: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+        let owned: Vec<String> = args.iter().map(std::string::ToString::to_string).collect();
         match parse(&owned)? {
             Command::Scan(s) => Ok(s),
             _ => Err("not a scan".into()),
@@ -287,12 +287,22 @@ mod tests {
         assert!(scan(&["--depth"]).is_err());
         assert!(scan(&["a", "b"]).is_err());
         assert!(scan(&["-fa"]).is_err());
-        assert!(scan(&["--", "-odd-dir"]).unwrap().opts.path.as_deref() == Some("-odd-dir"));
+        assert_eq!(
+            scan(&["--", "-odd-dir"]).unwrap().opts.path.as_deref(),
+            Some("-odd-dir")
+        );
     }
 
     #[test]
     fn subcommands() {
-        let p = |args: &[&str]| parse(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        let p = |args: &[&str]| {
+            parse(
+                &args
+                    .iter()
+                    .map(std::string::ToString::to_string)
+                    .collect::<Vec<_>>(),
+            )
+        };
         assert!(matches!(
             p(&["update", "--check"]),
             Ok(Command::Update {

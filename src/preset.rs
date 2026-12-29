@@ -7,6 +7,7 @@
 
 use crate::options::{Options, Value};
 use crate::yaml;
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -75,7 +76,10 @@ fn valid_name(name: &str) -> bool {
 /// A preset argument is a file path when it contains `/` or ends in
 /// `.yaml`/`.yml`; otherwise it names a file in the presets directory.
 fn resolve(name: &str) -> Result<PathBuf, String> {
-    if name.contains('/') || name.ends_with(".yaml") || name.ends_with(".yml") {
+    let yaml_file = Path::new(name)
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("yaml") || e.eq_ignore_ascii_case("yml"));
+    if name.contains('/') || yaml_file {
         return Ok(PathBuf::from(expand_tilde(name)?));
     }
     if !valid_name(name) {
@@ -120,11 +124,14 @@ pub fn parse(src: &str) -> Result<Preset, String> {
     Ok(preset)
 }
 
-pub fn load(name: &str) -> Result<Preset, String> {
-    let path = resolve(name)?;
-    let src = fs::read_to_string(&path)
-        .map_err(|e| format!("preset {name:?}: cannot read {}: {e}", path.display()))?;
+fn load_file(path: &Path) -> Result<Preset, String> {
+    let src = fs::read_to_string(path)
+        .map_err(|e| format!("cannot read preset {}: {e}", path.display()))?;
     parse(&src).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+pub fn load(name: &str) -> Result<Preset, String> {
+    load_file(&resolve(name)?)
 }
 
 pub fn render(name: &str, opts: &Options) -> String {
@@ -138,12 +145,14 @@ pub fn render(name: &str, opts: &Options) -> String {
     );
     for (key, value) in opts.settings() {
         match value {
-            Value::Scalar(v) => out.push_str(&format!("{key}: {}\n", yaml::quote(&v))),
+            Value::Scalar(v) => {
+                let _ = writeln!(out, "{key}: {}", yaml::quote(&v));
+            }
             Value::List(items) if items.is_empty() => {}
             Value::List(items) => {
-                out.push_str(&format!("{key}:\n"));
+                let _ = writeln!(out, "{key}:");
                 for item in items {
-                    out.push_str(&format!("  - {}\n", yaml::quote(&item)));
+                    let _ = writeln!(out, "  - {}", yaml::quote(&item));
                 }
             }
         }
@@ -153,13 +162,16 @@ pub fn render(name: &str, opts: &Options) -> String {
 
 /// Writes the preset, replacing any earlier one of the same name.
 pub fn save(name: &str, opts: &Options) -> Result<PathBuf, String> {
+    save_in(&presets_dir()?, name, opts)
+}
+
+fn save_in(dir: &Path, name: &str, opts: &Options) -> Result<PathBuf, String> {
     if !valid_name(name) {
         return Err(format!(
             "invalid preset name {name:?} (letters, digits, '.', '_' and '-' only)"
         ));
     }
-    let dir = presets_dir()?;
-    fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     let path = dir.join(format!("{name}.yaml"));
     fs::write(&path, render(name, opts))
         .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
@@ -171,14 +183,17 @@ pub type Listed = (String, Result<Preset, String>);
 
 /// Every `*.yaml` in the presets directory, sorted, each parsed.
 pub fn list() -> Result<Vec<Listed>, String> {
-    let dir = presets_dir()?;
-    let entries = match fs::read_dir(&dir) {
+    list_in(&presets_dir()?)
+}
+
+fn list_in(dir: &Path) -> Result<Vec<Listed>, String> {
+    let entries = match fs::read_dir(dir) {
         Ok(rd) => rd,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(format!("cannot read {}: {e}", dir.display())),
     };
     let mut names: Vec<String> = entries
-        .filter_map(|e| e.ok())
+        .filter_map(std::result::Result::ok)
         .filter_map(|e| e.file_name().to_str().map(String::from))
         .filter_map(|f| f.strip_suffix(".yaml").map(String::from))
         .collect();
@@ -186,43 +201,51 @@ pub fn list() -> Result<Vec<Listed>, String> {
     Ok(names
         .into_iter()
         .map(|n| {
-            let loaded = load(&n);
+            let loaded = load_file(&dir.join(format!("{n}.yaml")));
             (n, loaded)
         })
         .collect())
 }
 
-/// `duster presets`: exit 1 if any preset fails to parse.
-pub fn print_list() -> Result<i32, String> {
-    let dir = presets_dir()?;
-    let presets = list()?;
+/// The `duster presets` listing and its exit code: 1 if any preset fails
+/// to parse.
+fn render_list(dir: &Path, presets: Vec<Listed>) -> (String, i32) {
     if presets.is_empty() {
-        println!("no presets in {}", dir.display());
-        println!("create one by adding --save-preset NAME to a duster command");
-        return Ok(0);
+        return (
+            format!(
+                "no presets in {}\ncreate one by adding --save-preset NAME to a duster command\n",
+                dir.display()
+            ),
+            0,
+        );
     }
     let width = presets.iter().map(|(n, _)| n.len()).max().unwrap_or(0);
+    let mut out = String::new();
     let mut code = 0;
     for (name, loaded) in presets {
-        match loaded {
-            Ok(p) => {
-                let summary = if p.description.is_empty() {
-                    p.settings
-                        .iter()
-                        .map(|(k, v)| format!("{k}={v}"))
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                } else {
-                    p.description
-                };
-                println!("{name:<width$}  {summary}");
-            }
+        let summary = match loaded {
+            Ok(p) if p.description.is_empty() => p
+                .settings
+                .iter()
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect::<Vec<_>>()
+                .join(" "),
+            Ok(p) => p.description,
             Err(e) => {
-                println!("{name:<width$}  INVALID: {e}");
                 code = 1;
+                format!("INVALID: {e}")
             }
-        }
+        };
+        let _ = writeln!(out, "{name:<width$}  {summary}");
     }
+    (out, code)
+}
+
+/// `duster presets`.
+pub fn print_list() -> Result<i32, String> {
+    let dir = presets_dir()?;
+    let (text, code) = render_list(&dir, list_in(&dir)?);
+    print!("{text}");
     Ok(code)
 }
 
@@ -266,5 +289,103 @@ mod tests {
         assert!(!valid_name(""));
         assert!(!valid_name(".hidden"));
         assert!(!valid_name("a b"));
+    }
+}
+
+#[cfg(test)]
+mod storage_tests {
+    use super::*;
+    use crate::testutil;
+
+    #[test]
+    fn save_list_and_load_round_trip() {
+        let dir = testutil::scratch("preset-storage").join("presets");
+        assert!(
+            list_in(&dir).unwrap().is_empty(),
+            "a missing directory is empty"
+        );
+
+        let mut opts = Options::default();
+        opts.set("gitignored", "only").unwrap();
+        opts.set("exclude", "*.log").unwrap();
+        let path = save_in(&dir, "cruft", &opts).unwrap();
+        assert_eq!(path, dir.join("cruft.yaml"));
+        save_in(&dir, "another", &Options::default()).unwrap();
+
+        let listed = list_in(&dir).unwrap();
+        let names: Vec<&str> = listed.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["another", "cruft"], "sorted");
+
+        let mut back = Options::default();
+        load_file(&path).unwrap().apply(&mut back).unwrap();
+        assert_eq!(back, opts);
+        // A path-like --preset argument is read directly.
+        let mut by_path = Options::default();
+        load(path.to_str().unwrap())
+            .unwrap()
+            .apply(&mut by_path)
+            .unwrap();
+        assert_eq!(by_path, opts);
+    }
+
+    #[test]
+    fn saving_rejects_bad_names_and_loading_names_the_file() {
+        let dir = testutil::scratch("preset-errors");
+        let err = save_in(&dir, "../escape", &Options::default()).unwrap_err();
+        assert!(err.contains("invalid preset name"), "{err}");
+        let err = load_file(&dir.join("absent.yaml")).unwrap_err();
+        assert!(
+            err.contains("cannot read preset") && err.contains("absent.yaml"),
+            "{err}"
+        );
+        testutil::write(&dir, "bad.yaml", b"version: 1\ncolour: red\n");
+        let err = load_file(&dir.join("bad.yaml")).unwrap_err();
+        assert!(err.contains("bad.yaml: line 2"), "{err}");
+        assert!(
+            load("no spaces allowed")
+                .unwrap_err()
+                .contains("invalid preset name")
+        );
+    }
+
+    #[test]
+    fn the_listing_summarises_and_flags_invalid_presets() {
+        let dir = Path::new("/cfg/presets");
+        let (text, code) = render_list(dir, Vec::new());
+        assert_eq!(code, 0);
+        assert!(text.starts_with("no presets in /cfg/presets\n"), "{text}");
+
+        let presets = vec![
+            (
+                "described".to_string(),
+                parse("version: 1\ndescription: Big things\n"),
+            ),
+            ("plain".to_string(), parse("version: 1\ndepth: 2\ntop: 5\n")),
+        ];
+        let (text, code) = render_list(dir, presets);
+        assert_eq!(code, 0);
+        assert_eq!(text, "described  Big things\nplain      depth=2 top=5\n");
+
+        let (text, code) = render_list(dir, vec![("bad".to_string(), parse("depth: 2\n"))]);
+        assert_eq!(code, 1);
+        assert!(text.starts_with("bad  INVALID: "), "{text}");
+    }
+
+    #[test]
+    fn tilde_expands_to_home_and_resolution_follows_the_name() {
+        let home = std::env::var("HOME").unwrap();
+        assert_eq!(expand_tilde("~").unwrap(), home);
+        assert_eq!(expand_tilde("~/code").unwrap(), format!("{home}/code"));
+        assert_eq!(expand_tilde("/abs/~/x").unwrap(), "/abs/~/x");
+        assert_eq!(resolve("./team.yaml").unwrap(), Path::new("./team.yaml"));
+        assert_eq!(resolve("TEAM.YML").unwrap(), Path::new("TEAM.YML"));
+        let named = resolve("cruft").unwrap();
+        assert!(named.ends_with("presets/cruft.yaml"), "{}", named.display());
+        let (dir, rule) = config_dir().unwrap();
+        assert!(
+            dir.ends_with("duster") || rule == "$DUSTER_HOME",
+            "{}",
+            dir.display()
+        );
     }
 }

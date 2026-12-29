@@ -1,0 +1,7 @@
+# The one toolchain duster is built, linted and tested with. It is also the
+# minimum supported Rust version (`rust-version` in Cargo.toml), so every
+# CI run verifies that minimum. The Makefile reads `channel` from here.
+[toolchain]
+channel = "1.101.0"
+components = ["rustfmt", "clippy", "llvm-tools"]
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin"]

@@ -105,10 +105,9 @@ fn strip_comment(line: &str) -> &str {
                 quote = None;
                 closed = true;
             }
-            Some(_) => {}
             None if c == '#' && prev_space => return &line[..i],
             None if (c == '"' || c == '\'') && can_open => quote = Some(c),
-            None => {}
+            _ => {}
         }
         prev_space = c.is_whitespace();
         // `''` inside a single-quoted string closes and reopens it.
@@ -125,13 +124,12 @@ fn split_items(inner: &str) -> Vec<&str> {
     for (i, c) in inner.char_indices() {
         match quote {
             Some(q) if c == q => quote = None,
-            Some(_) => {}
             None if c == '"' || c == '\'' => quote = Some(c),
             None if c == ',' => {
                 items.push(&inner[start..i]);
                 start = i + 1;
             }
-            None => {}
+            _ => {}
         }
     }
     if !inner[start..].trim().is_empty() {
@@ -165,8 +163,8 @@ fn scalar(s: &str, line: usize) -> Result<String, String> {
                 other => {
                     return Err(format!(
                         "line {line}: unsupported escape \\{} (only \\\\ and \\\" are)",
-                        other.map(String::from).unwrap_or_default()
-                    ))
+                        other.map_or_default(String::from)
+                    ));
                 }
             }
         }
@@ -249,7 +247,7 @@ mod tests {
         assert!(parse("- orphan").unwrap_err().starts_with("line 1:"));
         assert!(parse("a: *.log").unwrap_err().contains("must be quoted"));
         assert!(parse("a: 'open").unwrap_err().contains("unterminated"));
-        assert!(parse("a: [x").unwrap_err().contains("]"));
+        assert!(parse("a: [x").unwrap_err().contains(']'));
         assert!(parse("just words").is_err());
         assert!(parse("a:b").is_err());
         assert!(parse("a: {b: c}").is_err());

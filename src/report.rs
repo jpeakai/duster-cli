@@ -3,6 +3,7 @@
 use crate::options::{GitMode, Options, Sort};
 use crate::scan::Scan;
 use crate::size;
+use std::fmt::Write as _;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -23,7 +24,7 @@ struct Row {
     files: u64,
     ignored: bool,
     /// For `Kind::More`: how many rows were cut.
-    hidden: usize,
+    hidden: u64,
     node: Option<usize>,
 }
 
@@ -46,10 +47,10 @@ fn visible(opts: &Options, row: &Row) -> bool {
 fn tree_rows(scan: &Scan, opts: &Options) -> Vec<Row> {
     let mut children: Vec<Vec<usize>> = vec![Vec::new(); scan.nodes.len()];
     for (i, n) in scan.nodes.iter().enumerate() {
-        if let Some(p) = n.parent {
-            if n.depth <= opts.depth {
-                children[p].push(i);
-            }
+        if let Some(p) = n.parent
+            && n.depth <= opts.depth
+        {
+            children[p].push(i);
         }
     }
     let root = &scan.nodes[0];
@@ -145,7 +146,7 @@ fn descend(
             bytes: (parent.total_bytes - parent.own_bytes).saturating_sub(shown_bytes),
             files: parent.total_files.saturating_sub(shown_files),
             ignored: false,
-            hidden: hidden as usize,
+            hidden,
             node: None,
         });
     }
@@ -203,7 +204,7 @@ fn flat_rows(scan: &Scan, opts: &Options) -> Vec<Row> {
         .then(a.node.cmp(&b.node))
     });
     rows.truncate(opts.top);
-    for row in rows.iter_mut() {
+    for row in &mut rows {
         row.path = rel_path(scan, row.node.unwrap());
         row.label = row.path.clone();
     }
@@ -221,7 +222,9 @@ fn json_string(s: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
             c => out.push(c),
         }
     }
@@ -229,41 +232,49 @@ fn json_string(s: &str) -> String {
     out
 }
 
-pub fn print(scan: &Scan, opts: &Options) {
+/// The report for a finished scan, as a text table or as JSON.
+pub fn render(scan: &Scan, opts: &Options) -> String {
     let rows = if opts.flat {
         flat_rows(scan, opts)
     } else {
         tree_rows(scan, opts)
     };
-    let root = &scan.nodes[0];
     if opts.json {
-        print_json(scan, opts, &rows);
-        return;
+        render_json(scan, opts, &rows)
+    } else {
+        render_text(scan, opts, &rows)
     }
+}
+
+fn render_text(scan: &Scan, opts: &Options, rows: &[Row]) -> String {
+    let root = &scan.nodes[0];
     let percent = |bytes: u64| {
         if root.total_bytes == 0 {
             0.0
         } else {
-            bytes as f64 * 100.0 / root.total_bytes as f64
+            size::approx(bytes) * 100.0 / size::approx(root.total_bytes)
         }
     };
+    let mut out = String::new();
     if opts.flat {
         let what = match opts.gitignored {
             GitMode::Include => "directories ranked by their own direct contents",
             GitMode::Exclude => "directories ranked by their own non-ignored contents",
             GitMode::Only => "gitignored directories, and directories holding ignored files",
         };
-        println!(
+        let _ = writeln!(
+            out,
             "{}: {} in {} files ({what})",
             root.name,
             size::human(root.total_bytes),
             size::commas(root.total_files)
         );
     }
-    println!("{:>8} {:>11} {:>6}  PATH", "SIZE", "FILES", "%");
-    for row in &rows {
+    let _ = writeln!(out, "{:>8} {:>11} {:>6}  PATH", "SIZE", "FILES", "%");
+    for row in rows {
         let tag = if row.ignored { "  [gitignored]" } else { "" };
-        println!(
+        let _ = writeln!(
+            out,
             "{:>8} {:>11} {:>5.1}%  {}{}{}",
             size::human(row.bytes),
             size::commas(row.files),
@@ -273,12 +284,14 @@ pub fn print(scan: &Scan, opts: &Options) {
             tag
         );
     }
+    out
 }
 
-fn print_json(scan: &Scan, opts: &Options, rows: &[Row]) {
+fn render_json(scan: &Scan, opts: &Options, rows: &[Row]) -> String {
     let root = &scan.nodes[0];
     let mut out = String::new();
-    out.push_str(&format!(
+    let _ = write!(
+        out,
         "{{\"path\":{},\"view\":\"{}\",\"gitignored\":\"{}\",\"sort\":\"{}\",\"total_bytes\":{},\"total_files\":{},\"errors\":{},\"rows\":[",
         json_string(&root.name),
         if opts.flat { "flat" } else { "tree" },
@@ -287,7 +300,7 @@ fn print_json(scan: &Scan, opts: &Options, rows: &[Row]) {
         root.total_bytes,
         root.total_files,
         scan.errors.len()
-    ));
+    );
     for (i, row) in rows.iter().enumerate() {
         if i > 0 {
             out.push(',');
@@ -297,49 +310,53 @@ fn print_json(scan: &Scan, opts: &Options, rows: &[Row]) {
             Kind::File => "file",
             Kind::More => "more",
         };
-        out.push_str(&format!(
+        let _ = write!(
+            out,
             "\n{{\"path\":{},\"kind\":\"{kind}\",\"bytes\":{},\"files\":{},\"depth\":{},\"gitignored\":{}",
             json_string(&row.path),
             row.bytes,
             row.files,
             row.depth,
             row.ignored
-        ));
+        );
         if row.kind == Kind::More {
-            out.push_str(&format!(",\"hidden\":{}", row.hidden));
+            let _ = write!(out, ",\"hidden\":{}", row.hidden);
         }
         out.push('}');
     }
-    out.push_str("\n]}");
-    println!("{out}");
+    out.push_str("\n]}\n");
+    out
 }
 
-/// Reports unreadable paths on stderr; returns the process exit code.
-/// Like `du`, a scan that could not read everything exits 1: the numbers
-/// above are a lower bound and the caller should know.
-pub fn print_errors(scan: &Scan, opts: &Options) -> i32 {
+/// What to say on stderr about unreadable paths, or `None` when every
+/// path was read. Like `du`, a scan that could not read everything exits
+/// 1: the totals are a lower bound and the caller should know.
+pub fn render_errors(scan: &Scan, opts: &Options) -> Option<String> {
     if scan.errors.is_empty() {
-        return 0;
+        return None;
     }
     let shown = if opts.verbose {
         scan.errors.len()
     } else {
         scan.errors.len().min(10)
     };
-    eprintln!(
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
         "duster: {} path(s) could not be read; totals are a lower bound",
         size::commas(scan.errors.len() as u64)
     );
     for e in &scan.errors[..shown] {
-        eprintln!("  {e}");
+        let _ = writeln!(out, "  {e}");
     }
     if shown < scan.errors.len() {
-        eprintln!(
+        let _ = writeln!(
+            out,
             "  ... and {} more (--verbose lists them; duster doctor checks Full Disk Access)",
             size::commas((scan.errors.len() - shown) as u64)
         );
     }
-    1
+    Some(out)
 }
 
 #[cfg(test)]
@@ -349,5 +366,183 @@ mod tests {
     #[test]
     fn json_escaping() {
         assert_eq!(json_string("a\"b\\c\n\u{1}"), "\"a\\\"b\\\\c\\n\\u0001\"");
+    }
+}
+
+#[cfg(test)]
+mod render_tests {
+    use super::*;
+    use crate::{scan, testutil};
+
+    fn rendered(name: &str, settings: &[(&str, &str)]) -> String {
+        let root = testutil::fixture(name);
+        let mut opts = Options::default();
+        opts.set("apparent", "true").unwrap();
+        opts.set("exclude", ".git").unwrap();
+        for (k, v) in settings {
+            opts.set(k, v).unwrap();
+        }
+        let scan = scan::scan(&root, &opts).unwrap();
+        render(&scan, &opts)
+    }
+
+    #[test]
+    fn tree_lists_children_largest_first_with_percentages() {
+        let text = rendered("report-tree", &[]);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], "    SIZE       FILES      %  PATH");
+        assert!(
+            lines[1].starts_with("    8.2K          58 100.0%  /"),
+            "{text}"
+        );
+        assert_eq!(lines[2], "    4.2K           3  51.1%    nested/");
+        assert_eq!(lines[3], "    2.9K           2  35.6%    node_modules/");
+        assert!(
+            text.contains("    500B          50   5.9%    many/\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("    500B           1   5.9%    debug.log\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn deeper_trees_indent_and_follow_each_directory_with_its_children() {
+        let text = rendered("report-depth", &[("depth", "2"), ("top", "2")]);
+        let nested = text.find("  nested/\n").unwrap();
+        let build = text.find("    build/\n").unwrap();
+        let modules = text.find("  node_modules/\n").unwrap();
+        assert!(nested < build && build < modules, "{text}");
+        // 8427 - 4307 - 3000 at the top level, hidden behind --top 2.
+        assert!(
+            text.contains("    1.1K          53  13.3%    ... 4 more\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn sorting_by_count_puts_many_small_files_first() {
+        let text = rendered("report-count", &[("sort", "count")]);
+        let many = text.find("many/").unwrap();
+        assert!(many < text.find("nested/").unwrap(), "{text}");
+    }
+
+    #[test]
+    fn min_size_and_min_files_hide_rows_but_keep_the_level_adding_up() {
+        let text = rendered("report-min", &[("min-size", "1K")]);
+        assert!(
+            text.contains("nested/") && text.contains("node_modules/"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("many/") && !text.contains("debug.log"),
+            "{text}"
+        );
+        assert!(text.contains("... 4 more"), "{text}");
+        let text = rendered("report-min-files", &[("min-files", "10")]);
+        assert!(
+            text.contains("many/") && !text.contains("nested/"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn flat_only_collapses_ignored_directories_and_tags_them() {
+        let text = rendered("report-flat", &[("gitignored", "only"), ("flat", "true")]);
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(
+            lines[0].ends_with(
+                ": 7.3K in 4 files (gitignored directories, and directories holding ignored files)"
+            ),
+            "{text}"
+        );
+        assert_eq!(
+            lines[2],
+            "    3.9K           1  53.3%  nested/build/  [gitignored]"
+        );
+        assert_eq!(
+            lines[3],
+            "    2.9K           2  40.0%  node_modules/  [gitignored]"
+        );
+        assert_eq!(
+            lines[4], "    500B           1   6.7%  .",
+            "the loose debug.log"
+        );
+        assert_eq!(
+            lines.len(),
+            5,
+            "children of a collapsed directory are not rows"
+        );
+    }
+
+    #[test]
+    fn flat_headers_name_the_mode() {
+        let include = rendered("report-flat-include", &[("flat", "true"), ("top", "1")]);
+        assert!(include.contains("(directories ranked by their own direct contents)"));
+        assert!(include.contains("nested/build/\n"), "{include}");
+        let exclude = rendered(
+            "report-flat-exclude",
+            &[("flat", "true"), ("gitignored", "exclude")],
+        );
+        assert!(exclude.contains("non-ignored contents"), "{exclude}");
+        assert!(!exclude.contains("node_modules"), "{exclude}");
+    }
+
+    #[test]
+    fn json_carries_totals_rows_and_the_remainder() {
+        let text = rendered("report-json", &[("json", "true"), ("top", "2")]);
+        assert!(text.starts_with("{\"path\":\"/"), "{text}");
+        assert!(
+            text.contains("\"view\":\"tree\",\"gitignored\":\"include\",\"sort\":\"size\",\"total_bytes\":8427,\"total_files\":58,\"errors\":0,\"rows\":["),
+            "{text}"
+        );
+        assert!(
+            text.contains("{\"path\":\"nested/\",\"kind\":\"dir\",\"bytes\":4307,\"files\":3,\"depth\":1,\"gitignored\":false}"),
+            "{text}"
+        );
+        assert!(
+            text.contains("{\"path\":\".\",\"kind\":\"more\",\"bytes\":1120,\"files\":53,\"depth\":1,\"gitignored\":false,\"hidden\":4}"),
+            "{text}"
+        );
+        assert!(text.ends_with("\n]}\n"), "{text}");
+        let files = rendered("report-json-files", &[("json", "true")]);
+        assert!(
+            files.contains("{\"path\":\"debug.log\",\"kind\":\"file\",\"bytes\":500,\"files\":1,"),
+            "{files}"
+        );
+        let flat = rendered("report-json-flat", &[("json", "true"), ("flat", "true")]);
+        assert!(flat.contains("\"view\":\"flat\""), "{flat}");
+    }
+
+    #[test]
+    fn an_empty_directory_renders_zero_percent() {
+        let root = testutil::scratch("report-empty");
+        let opts = Options::default();
+        let scan = scan::scan(&root, &opts).unwrap();
+        let text = render(&scan, &opts);
+        assert!(text.contains("      0B           0   0.0%  /"), "{text}");
+        assert!(render_errors(&scan, &opts).is_none());
+    }
+
+    #[test]
+    fn error_reports_truncate_unless_verbose() {
+        let root = testutil::scratch("report-errors");
+        let mut opts = Options::default();
+        let mut scan = scan::scan(&root, &opts).unwrap();
+        scan.errors = (0..12).map(|i| format!("path-{i:02}: denied")).collect();
+        let brief = render_errors(&scan, &opts).unwrap();
+        assert!(
+            brief.starts_with("duster: 12 path(s) could not be read"),
+            "{brief}"
+        );
+        assert!(
+            brief.contains("  path-09: denied\n") && !brief.contains("path-10"),
+            "{brief}"
+        );
+        assert!(brief.contains("... and 2 more"), "{brief}");
+        opts.set("verbose", "true").unwrap();
+        let full = render_errors(&scan, &opts).unwrap();
+        assert!(full.contains("path-11") && !full.contains("more"), "{full}");
     }
 }

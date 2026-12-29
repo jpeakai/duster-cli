@@ -97,7 +97,7 @@ fn expected_checksum(checksums: &str, name: &str) -> Option<String> {
 
 pub fn run_update(check: bool, force: bool) -> Result<i32, String> {
     let tag = latest_tag()?;
-    if !is_newer(&tag, VERSION) && !(force && !check) {
+    if !is_newer(&tag, VERSION) && (check || !force) {
         println!("duster v{VERSION} is up to date (latest release: {tag})");
         return Ok(0);
     }
@@ -126,7 +126,8 @@ pub fn run_update(check: bool, force: bool) -> Result<i32, String> {
             dir.display()
         )
     })?;
-    let result = install(&tag, &staging, &exe);
+    let base = format!("https://github.com/{REPO}/releases/download/{tag}");
+    let result = install(&base, &tag, &staging, &exe);
     let cleanup = fs::remove_dir_all(&staging);
     result?;
     cleanup.map_err(|e| format!("updated, but could not remove {}: {e}", staging.display()))?;
@@ -134,9 +135,11 @@ pub fn run_update(check: bool, force: bool) -> Result<i32, String> {
     Ok(0)
 }
 
-fn install(tag: &str, staging: &Path, exe: &Path) -> Result<(), String> {
+/// Downloads the release for `tag` from `base`, verifies it against the
+/// release checksums and swaps it over `exe`. `base` is a parameter so the
+/// whole path can be exercised offline against a `file://` release.
+fn install(base: &str, tag: &str, staging: &Path, exe: &Path) -> Result<(), String> {
     let asset = format!("duster_{tag}_darwin_{}.tar.gz", arch()?);
-    let base = format!("https://github.com/{REPO}/releases/download/{tag}");
     let utf8 = |p: &Path| {
         p.to_str()
             .map(String::from)
@@ -210,5 +213,85 @@ mod tests {
             Some("def456")
         );
         assert_eq!(expected_checksum(sums, "other.tar.gz"), None);
+    }
+}
+
+#[cfg(test)]
+mod install_tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    /// A local stand-in for a GitHub release: a tarball holding a `duster`
+    /// file with `payload`, and a checksums.txt. Returns (root, base URL).
+    fn fake_release(name: &str, tag: &str, payload: &str, honest: bool) -> (PathBuf, String) {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tmp/test-fixtures")
+            .join(format!("update-{name}"));
+        if root.exists() {
+            fs::remove_dir_all(&root).unwrap();
+        }
+        let release = root.join("release");
+        let build = root.join("build");
+        for dir in [&release, &build, &root.join("staging")] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        fs::write(build.join("duster"), payload).unwrap();
+        let asset = format!("duster_{tag}_darwin_{}.tar.gz", arch().unwrap());
+        let archive = release.join(&asset);
+        run(
+            TAR,
+            &[
+                "-czf",
+                archive.to_str().unwrap(),
+                "-C",
+                build.to_str().unwrap(),
+                "duster",
+            ],
+        )
+        .unwrap();
+        let digest = if honest {
+            run(SHASUM, &["-a", "256", archive.to_str().unwrap()])
+                .unwrap()
+                .split_whitespace()
+                .next()
+                .unwrap()
+                .to_string()
+        } else {
+            "0".repeat(64)
+        };
+        fs::write(
+            release.join("checksums.txt"),
+            format!("{digest}  {asset}\n"),
+        )
+        .unwrap();
+        fs::write(root.join("installed"), "old").unwrap();
+        let base = format!("file://{}", release.display());
+        (root, base)
+    }
+
+    #[test]
+    fn install_downloads_verifies_and_swaps() {
+        let (root, base) = fake_release("good", "v9.9.9", "new", true);
+        let exe = root.join("installed");
+        install(&base, "v9.9.9", &root.join("staging"), &exe).unwrap();
+        assert_eq!(fs::read_to_string(&exe).unwrap(), "new");
+    }
+
+    #[test]
+    fn a_checksum_mismatch_replaces_nothing() {
+        let (root, base) = fake_release("tampered", "v9.9.9", "evil", false);
+        let exe = root.join("installed");
+        let err = install(&base, "v9.9.9", &root.join("staging"), &exe).unwrap_err();
+        assert!(err.contains("checksum mismatch"), "{err}");
+        assert_eq!(fs::read_to_string(&exe).unwrap(), "old");
+    }
+
+    #[test]
+    fn a_release_without_this_asset_is_an_error() {
+        let (root, base) = fake_release("missing", "v9.9.9", "new", true);
+        let exe = root.join("installed");
+        let err = install(&base, "v0.0.1", &root.join("staging"), &exe).unwrap_err();
+        assert!(err.contains("download of"), "{err}");
+        assert_eq!(fs::read_to_string(&exe).unwrap(), "old");
     }
 }

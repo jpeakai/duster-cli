@@ -50,8 +50,8 @@ impl Fixture {
         f.write("nested/.gitignore", b"build/\n");
         f.fill("nested/build/out.bin", 4000);
         f.fill("nested/keep.txt", 300);
-        f.git(&f.root);
-        f.git(&f.root.join("nested"));
+        Fixture::git(&f.root);
+        Fixture::git(&f.root.join("nested"));
         f
     }
 
@@ -65,7 +65,7 @@ impl Fixture {
         self.write(rel, &vec![b'x'; len]);
     }
 
-    fn git(&self, dir: &Path) {
+    fn git(dir: &Path) {
         let ok = hermetic(Command::new("git").arg("-C").arg(dir).args(["init", "-q"]))
             .status()
             .unwrap()
@@ -206,18 +206,31 @@ fn top_and_min_size_trim_rows() {
 #[test]
 fn scanning_inside_a_repository_uses_its_ignores() {
     let f = Fixture::new("inside");
-    let out = hermetic(
-        Command::new(BIN)
-            .args(["-g", "only", "--apparent", "--json"])
-            .arg(f.root.join("node_modules")),
-    )
-    .output()
-    .unwrap();
-    let text = String::from_utf8(out.stdout).unwrap();
-    assert!(
-        text.contains("\"total_bytes\":3000,\"total_files\":2,"),
-        "{text}"
-    );
+    // The ignored directory itself, a directory below it, and a
+    // non-ignored directory that holds nothing ignored.
+    for (sub, mode, bytes, files) in [
+        ("node_modules", "only", 3000, 2),
+        ("node_modules/a", "only", 1000, 1),
+        ("node_modules/a", "exclude", 0, 0),
+        ("src", "only", 0, 0),
+        ("src", "exclude", 100, 1),
+    ] {
+        let out = hermetic(
+            Command::new(BIN)
+                .args(["-g", mode, "--apparent", "--json"])
+                .arg(f.root.join(sub)),
+        )
+        .output()
+        .unwrap();
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert!(
+            out.status.success(),
+            "{sub} {mode}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let expected = format!("\"total_bytes\":{bytes},\"total_files\":{files},");
+        assert!(text.contains(&expected), "{sub} {mode}: {text}");
+    }
 }
 
 #[test]

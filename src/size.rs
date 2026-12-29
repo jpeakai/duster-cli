@@ -2,12 +2,21 @@
 
 const UNITS: [&str; 5] = ["B", "K", "M", "G", "T"];
 
+/// A byte count as a float, for display arithmetic only.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "sizes are shown to three significant figures; f64 holds 15"
+)]
+pub fn approx(bytes: u64) -> f64 {
+    bytes as f64
+}
+
 /// `1536` becomes `1.5K`.
 pub fn human(bytes: u64) -> String {
     if bytes < 1024 {
         return format!("{bytes}B");
     }
-    let mut v = bytes as f64;
+    let mut v = approx(bytes);
     let mut u = 0;
     while v >= 1024.0 && u < UNITS.len() - 1 {
         v /= 1024.0;
@@ -21,6 +30,11 @@ pub fn human(bytes: u64) -> String {
 }
 
 /// Parses `4096`, `512K`, `1.5G`, `100MB`, `2GiB` (case-insensitive, 1024-based).
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the value is checked finite and non-negative; a fractional byte rounds down and an absurdly large size saturates"
+)]
 pub fn parse(s: &str) -> Result<u64, String> {
     let bad = || format!("invalid size {s:?} (examples: 4096, 512K, 100M, 1.5G)");
     let upper = s.trim().to_ascii_uppercase();
@@ -30,16 +44,20 @@ pub fn parse(s: &str) -> Result<u64, String> {
         .unwrap_or(&upper);
     let (number, shift) = match body.chars().last() {
         Some(c) if c.is_ascii_alphabetic() => {
-            let unit = UNITS.iter().position(|u| u.starts_with(c) && *u != "B");
-            (&body[..body.len() - 1], 10 * unit.ok_or_else(bad)? as u32)
+            // K is 2^10, M is 2^20, and so on up the table.
+            let shift = (10..)
+                .step_by(10)
+                .zip(&UNITS[1..])
+                .find_map(|(shift, unit)| unit.starts_with(c).then_some(shift));
+            (&body[..body.len() - 1], shift.ok_or_else(bad)?)
         }
-        _ => (body, 0),
+        _ => (body, 0u32),
     };
     let value: f64 = number.trim().parse().map_err(|_| bad())?;
     if !value.is_finite() || value < 0.0 {
         return Err(bad());
     }
-    Ok((value * (1u64 << shift) as f64) as u64)
+    Ok((value * approx(1u64 << shift)) as u64)
 }
 
 /// The shortest exact spelling: `104857600` becomes `100M`, `1000` stays `1000`.
@@ -106,6 +124,6 @@ mod tests {
         assert_eq!(commas(0), "0");
         assert_eq!(commas(999), "999");
         assert_eq!(commas(1000), "1,000");
-        assert_eq!(commas(1234567), "1,234,567");
+        assert_eq!(commas(1_234_567), "1,234,567");
     }
 }

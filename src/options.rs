@@ -21,6 +21,10 @@ pub enum GitMode {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each bool is one independent CLI switch, mirrored one-to-one by a preset key"
+)]
 pub struct Options {
     pub path: Option<String>,
     pub depth: usize,
@@ -104,7 +108,7 @@ impl Options {
                     _ => {
                         return Err(format!(
                             "gitignored: expected include, exclude or only, got {value:?}"
-                        ))
+                        ));
                     }
                 }
             }
@@ -113,7 +117,7 @@ impl Options {
                 if value.is_empty() {
                     return Err("exclude: pattern must not be empty".into());
                 }
-                self.exclude.push(value.to_string())
+                self.exclude.push(value.to_string());
             }
             "min-size" => self.min_size = size::parse(value).map_err(|e| format!("{key}: {e}"))?,
             "min-files" => self.min_files = number(key, value)?,

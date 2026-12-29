@@ -1,0 +1,13 @@
+# Weekly pull requests for outdated GitHub Actions. duster has no crate
+# dependencies; the cargo entry is here so that stays a conscious choice
+# if one is ever added.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly

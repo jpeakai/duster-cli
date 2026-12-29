@@ -12,6 +12,8 @@ mod preset;
 mod report;
 mod scan;
 mod size;
+#[cfg(test)]
+mod testutil;
 mod update;
 mod yaml;
 
@@ -24,6 +26,7 @@ pub const RELEASE: bool = option_env!("DUSTER_RELEASE").is_some();
 /// The GitHub repository releases are published to.
 pub const REPO: &str = "jpeakai/duster-cli";
 
+#[must_use]
 pub fn version_string() -> String {
     if RELEASE {
         format!("duster v{VERSION}")
@@ -32,7 +35,7 @@ pub fn version_string() -> String {
     }
 }
 
-extern "C" {
+unsafe extern "C" {
     /// `signal(3)` from libSystem, which every macOS binary already links.
     fn signal(signum: i32, handler: usize) -> usize;
 }
@@ -42,6 +45,8 @@ fn main() {
     // first write after head exits. Restore the default (SIG_DFL = 0) so a
     // closed pipe ends the process quietly, as it does for du.
     const SIGPIPE: i32 = 13;
+    // SAFETY: `signal` is async-signal-safe to install, SIGPIPE and SIG_DFL
+    // are valid arguments, and no other thread exists yet to race with.
     unsafe { signal(SIGPIPE, 0) };
 
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -72,7 +77,7 @@ fn run(command: cli::Command) -> Result<i32, String> {
             println!("{}", version_string());
             Ok(0)
         }
-        cli::Command::Doctor => doctor::run(),
+        cli::Command::Doctor => Ok(doctor::run()),
         cli::Command::Update { check, force } => update::run_update(check, force),
         cli::Command::Presets => preset::print_list(),
         cli::Command::AgentSkill => {
@@ -88,8 +93,13 @@ fn run(command: cli::Command) -> Result<i32, String> {
                 args.opts.path.as_deref().unwrap_or("."),
             )?);
             let result = scan::scan(&root, &args.opts)?;
-            report::print(&result, &args.opts);
-            Ok(report::print_errors(&result, &args.opts))
+            print!("{}", report::render(&result, &args.opts));
+            Ok(
+                report::render_errors(&result, &args.opts).map_or(0, |errors| {
+                    eprint!("{errors}");
+                    1
+                }),
+            )
         }
     }
 }
