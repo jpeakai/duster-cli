@@ -131,6 +131,18 @@ exclude:
 
 Ready-made presets are in [examples/presets/](examples/presets/).
 
+## For AI agents
+
+`duster agentskill` prints an agent skill baked into the binary: recipes, the JSON output contract, exit codes and safety rules (duster finds candidates; deleting needs your say-so).
+`duster --help` opens by pointing agents at it.
+
+```sh
+duster agentskill                                             # read it
+mkdir -p ~/.claude/skills/duster && duster agentskill > ~/.claude/skills/duster/SKILL.md   # or install it
+```
+
+Because the text ships inside the binary, it always describes the version that printed it.
+
 ## Update and doctor
 
 ```sh

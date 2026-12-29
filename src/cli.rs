@@ -11,14 +11,21 @@ pub struct ScanArgs {
 pub enum Command {
     Scan(ScanArgs),
     Presets,
+    AgentSkill,
     Update { check: bool, force: bool },
     Doctor,
     Version,
     Help,
 }
 
+/// The agent skill, baked in so it always matches the binary that prints it.
+pub const AGENT_SKILL: &str = include_str!("agentskill.md");
+
 pub const HELP: &str = "\
 duster: like du, but built for finding cruft (macOS)
+
+AI AGENTS: run `duster agentskill` first. It prints the skill for driving
+this CLI: recipes, the JSON output contract, exit codes and safety rules.
 
 USAGE
   duster [PATH] [FLAGS]      scan PATH (default: the current directory)
@@ -27,6 +34,9 @@ USAGE
                              self-update from GitHub Releases
   duster doctor              diagnose the install and its environment
   duster version             print the version
+  duster agentskill          print the agent skill (agents: read this first)
+  duster -h, --help          print this help
+  duster -V, --version       print the version
 
   A PATH named like a subcommand needs a prefix: duster ./update
 
@@ -117,6 +127,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         Some("version") => bare("version", Command::Version),
         Some("doctor") => bare("doctor", Command::Doctor),
         Some("presets") => bare("presets", Command::Presets),
+        Some("agentskill") => bare("agentskill", Command::AgentSkill),
         Some("update") => {
             let (mut check, mut force) = (false, false);
             for a in rest {
@@ -291,10 +302,44 @@ mod tests {
         ));
         assert!(matches!(p(&["doctor"]), Ok(Command::Doctor)));
         assert!(matches!(p(&["presets"]), Ok(Command::Presets)));
+        assert!(matches!(p(&["agentskill"]), Ok(Command::AgentSkill)));
         assert!(matches!(p(&["--version"]), Ok(Command::Version)));
         assert!(matches!(p(&["doctor", "-h"]), Ok(Command::Help)));
         assert!(p(&["doctor", "x"]).is_err());
         assert!(p(&["update", "--nope"]).is_err());
         assert!(matches!(p(&[]), Ok(Command::Scan(_))));
+    }
+}
+
+#[cfg(test)]
+mod agent_skill_tests {
+    use super::*;
+
+    /// The skill and the help text are both hand-written; a flag added to
+    /// the parser must be documented in each.
+    #[test]
+    fn every_flag_is_documented_for_people_and_agents() {
+        for f in FLAGS {
+            let long = format!("--{}", f.long);
+            assert!(HELP.contains(&long), "{long} missing from --help");
+            if f.long != "help" && f.long != "version" {
+                assert!(
+                    AGENT_SKILL.contains(&long),
+                    "{long} missing from agentskill.md"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn skill_has_frontmatter_and_help_points_agents_at_it() {
+        assert!(AGENT_SKILL.starts_with("---\nname: duster\ndescription: "));
+        let pointer = HELP
+            .find("duster agentskill")
+            .expect("help mentions agentskill");
+        assert!(
+            pointer < HELP.find("USAGE").unwrap(),
+            "pointer must come before USAGE"
+        );
     }
 }

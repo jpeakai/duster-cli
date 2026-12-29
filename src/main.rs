@@ -75,6 +75,10 @@ fn run(command: cli::Command) -> Result<i32, String> {
         cli::Command::Doctor => doctor::run(),
         cli::Command::Update { check, force } => update::run_update(check, force),
         cli::Command::Presets => preset::print_list(),
+        cli::Command::AgentSkill => {
+            print!("{}", cli::AGENT_SKILL);
+            Ok(0)
+        }
         cli::Command::Scan(args) => {
             if let Some(name) = &args.save_preset {
                 let path = preset::save(name, &args.opts)?;
