@@ -6,7 +6,6 @@
 //! ranks numbers.
 
 use crate::gitignore;
-use crate::glob;
 use crate::options::{GitMode, Options};
 use std::collections::HashSet;
 use std::fs;
@@ -138,7 +137,7 @@ pub fn scan(root: &Path, opts: &Options) -> Result<Scan, String> {
         opts,
         root,
         root_dev: meta.dev(),
-        path_excludes: opts.exclude.iter().any(|p| p.contains('/')),
+        path_excludes: opts.exclude.iter().any(|p| p.as_str().contains('/')),
         state: Mutex::new(Shared {
             nodes: vec![root_node],
             queue: vec![Item {
@@ -243,10 +242,10 @@ fn excluded(ctx: &Ctx, dir: &Path, name: &str) -> bool {
         rel.to_string_lossy().into_owned()
     });
     ctx.opts.exclude.iter().any(|pattern| {
-        if pattern.contains('/') {
-            glob::matches(pattern, below_root.as_deref().unwrap_or(name))
+        if pattern.as_str().contains('/') {
+            pattern.matches(below_root.as_deref().unwrap_or(name))
         } else {
-            glob::matches(pattern, name)
+            pattern.matches(name)
         }
     })
 }
@@ -482,6 +481,26 @@ mod tests {
         let by_path = scan(&root, &options(&[("exclude", "node_modules/a")])).unwrap();
         assert_eq!(by_path.nodes[0].total_bytes, 8427 - 1000);
         assert!(by_path.nodes.iter().all(|n| n.name != "a"));
+    }
+
+    #[test]
+    fn excludes_follow_standard_glob_syntax() {
+        let root = testutil::fixture("scan-glob-syntax");
+        let total = |pattern| {
+            scan(&root, &options(&[("exclude", pattern)]))
+                .unwrap()
+                .nodes[0]
+                .total_bytes
+        };
+        // A character class: node_modules/a goes, node_modules/b stays.
+        assert_eq!(total("node_modules/[a]"), 8427 - 1000);
+        assert_eq!(total("node_modules/[!a]"), 8427 - 2000);
+        // `?` is exactly one character; `*` also crosses `/`.
+        assert_eq!(total("node_module?"), 8427 - 3000);
+        assert_eq!(total("node_module??"), 8427);
+        assert_eq!(total("node_modules/*"), 8427 - 3000);
+        // A leading dot needs no special treatment.
+        assert_eq!(total("*ignore"), 8427 - 27);
     }
 
     #[test]

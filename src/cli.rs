@@ -134,7 +134,7 @@ fn scan_flags() -> Vec<Arg> {
             "exclude",
             Some('e'),
             "GLOB",
-            "Skip entries whose name matches (* and ?); a GLOB containing / matches the path below PATH; repeatable",
+            "Skip entries whose name matches (*, ?, [abc]); a GLOB containing / matches the path below PATH; repeatable",
         )
         .action(ArgAction::Append),
         value(
@@ -243,6 +243,10 @@ mod tests {
     use super::*;
     use crate::options::{GitMode, Sort};
 
+    fn excludes(opts: &Options) -> Vec<&str> {
+        opts.exclude.iter().map(glob::Pattern::as_str).collect()
+    }
+
     fn parsed(args: &[&str]) -> Result<Command, clap::Error> {
         parse(&args.iter().map(ToString::to_string).collect::<Vec<_>>())
     }
@@ -283,7 +287,7 @@ mod tests {
         assert_eq!(s.opts.sort, Sort::Count);
         assert_eq!(s.opts.gitignored, GitMode::Only);
         assert!(s.opts.flat && s.opts.apparent);
-        assert_eq!(s.opts.exclude, vec!["*.log", "Library"]);
+        assert_eq!(excludes(&s.opts), vec!["*.log", "Library"]);
         assert_eq!(s.opts.min_size, 1 << 30);
         assert!(!s.opts.json);
         assert_eq!(s.opts.path.as_deref(), Some("some/dir"));
@@ -314,10 +318,10 @@ mod tests {
         let s = scan(&["--preset", preset]);
         assert_eq!(s.opts.gitignored, GitMode::Exclude);
         assert_eq!(s.opts.depth, 2);
-        assert_eq!(s.opts.exclude, vec![".git"]);
+        assert_eq!(excludes(&s.opts), vec![".git"]);
         let s = scan(&["-p", preset, "-d", "5", "-e", "target"]);
         assert_eq!(s.opts.depth, 5, "the command line wins");
-        assert_eq!(s.opts.exclude, vec![".git", "target"], "excludes add up");
+        assert_eq!(excludes(&s.opts), vec![".git", "target"], "excludes add up");
     }
 
     #[test]

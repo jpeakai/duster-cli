@@ -3,6 +3,7 @@
 //! both routes go through `Options::set`, so the two can never drift apart.
 
 use crate::size;
+use glob::Pattern;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sort {
@@ -32,7 +33,7 @@ pub struct Options {
     pub sort: Sort,
     pub gitignored: GitMode,
     pub flat: bool,
-    pub exclude: Vec<String>,
+    pub exclude: Vec<Pattern>,
     pub min_size: u64,
     pub min_files: u64,
     pub apparent: bool,
@@ -117,7 +118,9 @@ impl Options {
                 if value.is_empty() {
                     return Err("exclude: pattern must not be empty".into());
                 }
-                self.exclude.push(value.to_string());
+                let pattern = Pattern::new(value)
+                    .map_err(|e| format!("exclude: {value:?} is not a valid glob: {e}"))?;
+                self.exclude.push(pattern);
             }
             "min-size" => self.min_size = size::parse(value).map_err(|e| format!("{key}: {e}"))?,
             "min-files" => self.min_files = number(key, value)?,
@@ -160,7 +163,10 @@ impl Options {
         out.push(("top", s(self.top.to_string())));
         out.push(("min-size", s(size::compact(self.min_size))));
         out.push(("min-files", s(self.min_files.to_string())));
-        out.push(("exclude", Value::List(self.exclude.clone())));
+        out.push((
+            "exclude",
+            Value::List(self.exclude.iter().map(ToString::to_string).collect()),
+        ));
         out.push(("apparent", s(self.apparent.to_string())));
         out.push(("cross-device", s(self.cross_device.to_string())));
         out.push(("json", s(self.json.to_string())));
@@ -214,5 +220,6 @@ mod tests {
         assert!(o.set("flat", "yes").is_err());
         assert!(o.set("colour", "red").is_err());
         assert!(o.set("exclude", "").is_err());
+        assert!(o.set("exclude", "[unclosed").is_err());
     }
 }
