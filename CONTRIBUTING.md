@@ -1,46 +1,35 @@
 # Contributing to duster
 
-duster is macOS only and refuses to compile anywhere else.
+Follow [CODING_STANDARDS.md](CODING_STANDARDS.md) before writing code.
 
-## Set up
+## Setup
 
 You need `rustup` and `git`. Everything else comes from the pinned toolchain.
 
 ```sh
 make setup   # installs the pinned toolchain, rustfmt, clippy, llvm-tools, both targets
-make check   # what CI runs: format check, lint, unit coverage gate, all tests
 ```
 
 Run every command from the project root, through the Makefile. `make help` lists the targets.
 
-The toolchain is pinned in `rust-toolchain.toml`. The Makefile puts it first on `PATH`, so a Homebrew or system Rust is never picked up by accident.
+## Validate
 
-## House rules
-
-- **`std` first, then as few crates as is reasonable.** Never re-implement a fundamental primitive (argument parsing, YAML): adopt the established crate, with features trimmed. Everything else stays `std`. A new dependency needs a conversation first, and evidence: how widely it is used, who maintains it, when it last shipped, and what it pulls in.
-- **Every dependency is audited.** `make audit` checks `Cargo.lock` against the RustSec advisory database; CI runs it on every push and weekly.
-- **Every lint is an error.** `Cargo.toml` denies `rustc` warnings, `clippy::all` and `clippy::pedantic`. Fix the code; do not lower the level.
-- **Functions stay under a cognitive complexity of 15** (`clippy.toml`). Split a function that crosses it.
-- **Exceptions are `#[expect(..., reason = "...")]`, never `#[allow]`.** `expect` fails the build once the exception is no longer needed, and the reason is mandatory.
-- **Unit tests alone cover at least 80% of lines.** `make coverage` enforces it and prints a per-file table. End-to-end tests do not count towards it.
-- **Requirements fail loudly.** An unknown preset key, a missing `git`, an unreadable directory: each is an error or a non-zero exit, never a silent fallback.
-- **Temporary files go under `tmp/`** in the project, never the system temp directory. Test fixtures land in `tmp/test-fixtures/`.
-
-## Tests
-
-| Kind | Where | Covers |
-|------|-------|--------|
-| Unit | `#[cfg(test)]` modules beside the code | Parsers, the scanner and report over a generated tree (`src/testutil.rs`), preset storage, doctor checks, the update path against a local `file://` release |
-| End to end | `tests/cli.rs` | The real binary against a generated tree with nested git repositories |
-
-End-to-end tests use `--apparent`, so sizes are exact file lengths and do not depend on the filesystem's block size.
+```sh
+make check   # what CI runs: format check, lint, unit coverage gate, all tests
+make audit   # Cargo.lock against the RustSec advisory database
+```
 
 `make test-intel` runs the suite as x86_64. It needs an Intel Mac, or Rosetta on Apple Silicon; CI runs it on Intel hardware.
 
-## Benchmarks
-
 `make bench` times each scan mode over a generated 80,000-file tree in `tmp/bench-fixture`.
 Numbers are wall-clock and machine-specific: compare before and after on the same machine.
+
+## Keep each pull request reviewable
+
+- Aim for under 1000 changed lines and under 20 changed files per pull request.
+- When planned work would exceed either limit, split it into a parent issue with sub-issues.
+- When a branch grows past either limit, ask whether to split or continue; continuing is the maintainer's call.
+- Deliver the sub-issues one pull request at a time, each passing the full gate on its own.
 
 ## Keeping the docs in step
 
@@ -48,6 +37,11 @@ Three texts describe the flags: the help strings in `src/cli.rs` (clap generates
 A test fails if a flag exists in the parser but is missing from the agent skill. The README is on you.
 
 Add a line to `CHANGELOG.md` for anything a user would notice.
+
+## Submit
+
+Issues, branches, pull requests and cleanup follow [TICKETING.md](TICKETING.md).
+Issues are written `DSTR-<n>`.
 
 ## Releasing
 

@@ -176,7 +176,7 @@ make dist    # both architectures plus checksums.txt, as CI releases them
 ```
 
 Every lint is an error, including a cognitive complexity limit of 15 per function.
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the house rules and the release steps, and [CHANGELOG.md](CHANGELOG.md) for what changed.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, the gate and the release steps, [CODING_STANDARDS.md](CODING_STANDARDS.md) for the house rules, and [CHANGELOG.md](CHANGELOG.md) for what changed.
 
 ## License
 
