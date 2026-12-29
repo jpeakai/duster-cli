@@ -1,6 +1,6 @@
 [package]
 name = "duster"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Like du, but built for finding and clearing out cruft on macOS"
 license = "MIT"

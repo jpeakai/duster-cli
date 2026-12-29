@@ -300,3 +300,29 @@ fn shipped_example_presets_are_valid() {
     }
     assert_eq!(seen, 3);
 }
+
+#[test]
+fn a_closed_pipe_ends_quietly() {
+    use std::io::Read;
+    use std::process::Stdio;
+    let f = Fixture::new("pipe");
+    // Enough rows to overflow the pipe buffer once the reader has gone.
+    for i in 0..4000 {
+        f.fill(
+            &format!("wide/some-quite-long-file-name-to-fill-the-pipe-{i}"),
+            1,
+        );
+    }
+    let mut child = Command::new(BIN)
+        .args(["-d", "2", "-n", "5000"])
+        .arg(&f.root)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut first = [0u8; 16];
+    child.stdout.take().unwrap().read_exact(&mut first).unwrap();
+    let out = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!stderr.contains("panicked"), "{stderr}");
+}

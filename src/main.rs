@@ -32,7 +32,18 @@ pub fn version_string() -> String {
     }
 }
 
+extern "C" {
+    /// `signal(3)` from libSystem, which every macOS binary already links.
+    fn signal(signum: i32, handler: usize) -> usize;
+}
+
 fn main() {
+    // Rust ignores SIGPIPE, which turns `duster | head` into a panic on the
+    // first write after head exits. Restore the default (SIG_DFL = 0) so a
+    // closed pipe ends the process quietly, as it does for du.
+    const SIGPIPE: i32 = 13;
+    unsafe { signal(SIGPIPE, 0) };
+
     let args: Vec<String> = std::env::args().skip(1).collect();
     let command = match cli::parse(&args) {
         Ok(c) => c,
