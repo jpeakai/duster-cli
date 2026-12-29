@@ -7,6 +7,11 @@
 //! Numbers are wall-clock and specific to this machine and filesystem.
 //! Compare runs on the same machine, before and after a change.
 
+#![expect(
+    clippy::print_stdout,
+    reason = "a benchmark report is read at a terminal, never piped into a reader that leaves early"
+)]
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

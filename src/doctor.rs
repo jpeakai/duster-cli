@@ -213,11 +213,9 @@ fn render(checks: &[Check]) -> (String, i32) {
     }
 }
 
-/// Prints the report; returns the process exit code.
-pub fn run() -> i32 {
-    let (text, code) = render(&all_checks());
-    print!("{text}");
-    code
+/// The report and the process exit code.
+pub fn report() -> (String, i32) {
+    render(&all_checks())
 }
 
 #[cfg(test)]

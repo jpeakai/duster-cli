@@ -34,7 +34,7 @@ A rule a tool enforces is a pointer to that tool's config here, never restated p
 |---|---|
 | Autoformatting | `rustfmt`: `make fmt-check` (`cargo fmt --check`) |
 | Strict linting, warnings as errors | `clippy` with `[lints]` in `Cargo.toml`: `rust.warnings`, `clippy::all` and `clippy::pedantic` all `deny`; `make lint` |
-| Strict type checking | `rustc` itself, with `rust.warnings = "deny"` and `unsafe_op_in_unsafe_fn = "deny"` in `Cargo.toml` |
+| Strict type checking | `rustc` itself, with `rust.warnings = "deny"` and `unsafe_code = "forbid"` in `Cargo.toml`: the crate has no `unsafe` |
 | Coverage above 80% | rustc `-C instrument-coverage` with `llvm-cov` from the `llvm-tools` component; `COVERAGE_MIN` in the `Makefile`; `make coverage` |
 | No mocks | Code review. Tests build real trees under `tmp/test-fixtures/` (`src/testutil.rs`), run real `git`, and update from a real `file://` release |
 | No tautological tests | Code review |
@@ -63,6 +63,8 @@ A rule a tool enforces is a pointer to that tool's config here, never restated p
 
 - **Requirements fail loudly.** An unknown preset key, a missing `git`, an unreadable directory: each is an error or a non-zero exit, never a silent fallback.
 - Usage errors exit 2 through clap; runtime failures exit 1 with a `duster:` message on stderr.
+- **Program output never goes through `print!` or `println!`**, which panic on a failed write; `clippy::print_stdout` denies them. Output goes through `emit` in `src/main.rs`, which returns the error.
+- **A closed pipe is a graceful end.** `duster | head` exits 0 on `BrokenPipe`, following ripgrep. The signal is never reset.
 
 ### Tests
 

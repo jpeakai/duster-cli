@@ -95,15 +95,18 @@ fn expected_checksum(checksums: &str, name: &str) -> Option<String> {
     })
 }
 
-pub fn run_update(check: bool, force: bool) -> Result<i32, String> {
+/// Checks for, or installs, the latest release. Returns the line to print.
+pub fn run_update(check: bool, force: bool) -> Result<String, String> {
     let tag = latest_tag()?;
     if !is_newer(&tag, VERSION) && (check || !force) {
-        println!("duster v{VERSION} is up to date (latest release: {tag})");
-        return Ok(0);
+        return Ok(format!(
+            "duster v{VERSION} is up to date (latest release: {tag})\n"
+        ));
     }
     if check {
-        println!("update available: v{VERSION} -> {tag} (run: duster update)");
-        return Ok(0);
+        return Ok(format!(
+            "update available: v{VERSION} -> {tag} (run: duster update)\n"
+        ));
     }
     if !RELEASE && !force {
         return Err(format!(
@@ -131,8 +134,10 @@ pub fn run_update(check: bool, force: bool) -> Result<i32, String> {
     let cleanup = fs::remove_dir_all(&staging);
     result?;
     cleanup.map_err(|e| format!("updated, but could not remove {}: {e}", staging.display()))?;
-    println!("updated duster v{VERSION} -> {tag} ({})", exe.display());
-    Ok(0)
+    Ok(format!(
+        "updated duster v{VERSION} -> {tag} ({})\n",
+        exe.display()
+    ))
 }
 
 /// Downloads the release for `tag` from `base`, verifies it against the

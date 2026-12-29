@@ -284,12 +284,10 @@ fn render_list(dir: &Path, presets: Vec<Listed>) -> (String, i32) {
     (out, code)
 }
 
-/// `duster presets`.
-pub fn print_list() -> Result<i32, String> {
+/// `duster presets`: the listing and the process exit code.
+pub fn listing() -> Result<(String, i32), String> {
     let dir = presets_dir()?;
-    let (text, code) = render_list(&dir, list_in(&dir)?);
-    print!("{text}");
-    Ok(code)
+    Ok(render_list(&dir, list_in(&dir)?))
 }
 
 #[cfg(test)]
