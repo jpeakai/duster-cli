@@ -6,7 +6,6 @@ compile_error!("duster supports macOS only (for now)");
 mod cli;
 mod doctor;
 mod gitignore;
-mod glob;
 mod options;
 mod preset;
 mod report;
