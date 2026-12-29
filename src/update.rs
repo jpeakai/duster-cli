@@ -1,0 +1,214 @@
+//! `duster update`: self-update from GitHub Releases.
+//!
+//! std has no TLS, and duster takes no third-party crates, so the network
+//! and archive work is done by tools every macOS install ships:
+//! `/usr/bin/curl`, `/usr/bin/shasum` and `/usr/bin/tar`. `duster doctor`
+//! verifies they are present.
+
+use crate::{RELEASE, REPO, VERSION};
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+pub const CURL: &str = "/usr/bin/curl";
+pub const SHASUM: &str = "/usr/bin/shasum";
+pub const TAR: &str = "/usr/bin/tar";
+
+fn run(program: &str, args: &[&str]) -> Result<String, String> {
+    let out = Command::new(program)
+        .args(args)
+        .output()
+        .map_err(|e| format!("cannot run {program}: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "{program} failed ({}): {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// The tag `releases/latest` redirects to. Reading the redirect needs no
+/// API token, no rate-limited API call and no JSON parser.
+pub fn latest_tag() -> Result<String, String> {
+    let url = format!("https://github.com/{REPO}/releases/latest");
+    let effective = run(
+        CURL,
+        &[
+            "-fsSL",
+            "--max-time",
+            "30",
+            "-o",
+            "/dev/null",
+            "-w",
+            "%{url_effective}",
+            &url,
+        ],
+    )
+    .map_err(|e| format!("cannot find the latest release at {url}: {e}"))?;
+    tag_from_url(effective.trim()).ok_or_else(|| {
+        format!(
+            "no published release found at {url} (got {})",
+            effective.trim()
+        )
+    })
+}
+
+fn tag_from_url(url: &str) -> Option<String> {
+    let tag = url.split_once("/releases/tag/")?.1;
+    (!tag.is_empty() && !tag.contains('/')).then(|| tag.to_string())
+}
+
+fn numbers(version: &str) -> Option<Vec<u64>> {
+    version
+        .trim_start_matches('v')
+        .split('.')
+        .map(|p| p.parse().ok())
+        .collect()
+}
+
+/// True when `latest` is a strictly higher version than `current`.
+fn is_newer(latest: &str, current: &str) -> bool {
+    match (numbers(latest), numbers(current)) {
+        (Some(l), Some(c)) => l > c,
+        // An unparseable tag is not something to guess about.
+        _ => latest.trim_start_matches('v') != current.trim_start_matches('v'),
+    }
+}
+
+pub fn arch() -> Result<&'static str, String> {
+    match std::env::consts::ARCH {
+        "aarch64" => Ok("arm64"),
+        "x86_64" => Ok("amd64"),
+        other => Err(format!("no release is built for architecture {other}")),
+    }
+}
+
+/// The hex digest `checksums.txt` records for `name`.
+fn expected_checksum(checksums: &str, name: &str) -> Option<String> {
+    checksums.lines().find_map(|line| {
+        let mut fields = line.split_whitespace();
+        let digest = fields.next()?;
+        let file = fields.next()?.trim_start_matches('*');
+        (file == name).then(|| digest.to_ascii_lowercase())
+    })
+}
+
+pub fn run_update(check: bool, force: bool) -> Result<i32, String> {
+    let tag = latest_tag()?;
+    if !is_newer(&tag, VERSION) && !(force && !check) {
+        println!("duster v{VERSION} is up to date (latest release: {tag})");
+        return Ok(0);
+    }
+    if check {
+        println!("update available: v{VERSION} -> {tag} (run: duster update)");
+        return Ok(0);
+    }
+    if !RELEASE && !force {
+        return Err(format!(
+            "this is a source build; refusing to replace it with release {tag} (pass --force to do it anyway)"
+        ));
+    }
+
+    let exe = std::env::current_exe()
+        .and_then(|p| p.canonicalize())
+        .map_err(|e| format!("cannot locate the running binary: {e}"))?;
+    let dir = exe
+        .parent()
+        .ok_or_else(|| format!("{} has no parent directory", exe.display()))?;
+    // Staged beside the binary so the final rename stays on one filesystem
+    // and is therefore atomic.
+    let staging = dir.join(format!(".duster-update-{}", std::process::id()));
+    fs::create_dir_all(&staging).map_err(|e| {
+        format!(
+            "cannot write to {} ({e}); re-run with permission to write there",
+            dir.display()
+        )
+    })?;
+    let result = install(&tag, &staging, &exe);
+    let cleanup = fs::remove_dir_all(&staging);
+    result?;
+    cleanup.map_err(|e| format!("updated, but could not remove {}: {e}", staging.display()))?;
+    println!("updated duster v{VERSION} -> {tag} ({})", exe.display());
+    Ok(0)
+}
+
+fn install(tag: &str, staging: &Path, exe: &Path) -> Result<(), String> {
+    let asset = format!("duster_{tag}_darwin_{}.tar.gz", arch()?);
+    let base = format!("https://github.com/{REPO}/releases/download/{tag}");
+    let utf8 = |p: &Path| {
+        p.to_str()
+            .map(String::from)
+            .ok_or_else(|| format!("{} is not valid UTF-8", p.display()))
+    };
+    let archive = utf8(&staging.join(&asset))?;
+    let sums = utf8(&staging.join("checksums.txt"))?;
+    let stage = utf8(staging)?;
+    for (url, dest) in [
+        (format!("{base}/{asset}"), &archive),
+        (format!("{base}/checksums.txt"), &sums),
+    ] {
+        run(CURL, &["-fsSL", "--max-time", "300", "-o", dest, &url])
+            .map_err(|e| format!("download of {url} failed: {e}"))?;
+    }
+
+    let checksums = fs::read_to_string(&sums).map_err(|e| format!("cannot read {sums}: {e}"))?;
+    let want = expected_checksum(&checksums, &asset)
+        .ok_or_else(|| format!("checksums.txt of {tag} has no entry for {asset}"))?;
+    let got = run(SHASUM, &["-a", "256", &archive])?
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if got != want {
+        return Err(format!(
+            "checksum mismatch for {asset}: expected {want}, got {got}; nothing was replaced"
+        ));
+    }
+
+    run(TAR, &["-xzf", &archive, "-C", &stage, "duster"])?;
+    // rename(2) swaps the directory entry in one step: a failed update can
+    // never leave a truncated binary on PATH.
+    fs::rename(staging.join("duster"), exe)
+        .map_err(|e| format!("cannot replace {}: {e}", exe.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tags_from_redirects() {
+        assert_eq!(
+            tag_from_url("https://github.com/o/r/releases/tag/v1.2.3").as_deref(),
+            Some("v1.2.3")
+        );
+        assert_eq!(tag_from_url("https://github.com/o/r/releases"), None);
+        assert_eq!(tag_from_url("https://github.com/o/r/releases/tag/"), None);
+    }
+
+    #[test]
+    fn version_ordering() {
+        assert!(is_newer("v0.2.0", "0.1.9"));
+        assert!(is_newer("v0.10.0", "0.9.0"));
+        assert!(is_newer("v1.0.0.1", "1.0.0"));
+        assert!(!is_newer("v0.1.0", "0.1.0"));
+        assert!(!is_newer("v0.1.0", "0.2.0"));
+        assert!(is_newer("nightly", "0.1.0"));
+    }
+
+    #[test]
+    fn checksum_lookup() {
+        let sums = "ABC123  duster_v1_darwin_arm64.tar.gz\ndef456 *duster_v1_darwin_amd64.tar.gz\n";
+        assert_eq!(
+            expected_checksum(sums, "duster_v1_darwin_arm64.tar.gz").as_deref(),
+            Some("abc123")
+        );
+        assert_eq!(
+            expected_checksum(sums, "duster_v1_darwin_amd64.tar.gz").as_deref(),
+            Some("def456")
+        );
+        assert_eq!(expected_checksum(sums, "other.tar.gz"), None);
+    }
+}

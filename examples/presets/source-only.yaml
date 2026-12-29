@@ -1,0 +1,9 @@
+# duster preset "source-only"
+# Run with: duster --preset source-only ~/code/project
+version: 1
+name: source-only
+description: What a project weighs without anything git ignores, two levels deep
+gitignored: exclude
+depth: 2
+top: 10
+exclude: [.git]

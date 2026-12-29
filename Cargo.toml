@@ -1,0 +1,18 @@
+[package]
+name = "duster"
+version = "0.1.0"
+edition = "2021"
+description = "Like du, but built for finding and clearing out cruft on macOS"
+license = "MIT"
+repository = "https://github.com/jpeakai/duster-cli"
+readme = "README.md"
+
+# No dependencies, by design: std only. See README "Design Principles".
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

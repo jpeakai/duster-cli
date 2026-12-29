@@ -1,0 +1,12 @@
+# duster preset "big-ignored"
+# Run with: duster --preset big-ignored
+# Keys are the CLI flag names; flags given alongside --preset override them.
+version: 1
+name: big-ignored
+description: Largest gitignored directories under ~/code (node_modules, .venv, target, ...)
+path: ~/code
+gitignored: only   # include | exclude | only
+flat: true         # one row per ignored directory, wherever it sits
+sort: size
+top: 30
+min-size: 100M

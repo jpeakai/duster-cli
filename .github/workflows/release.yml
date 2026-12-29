@@ -1,0 +1,40 @@
+# Tag-triggered release: every v* tag runs the checks, builds both macOS
+# architectures, and uploads the tarballs plus checksums.txt to a GitHub
+# Release. `duster update` downloads from exactly these asset names.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # duster update compares the running version with the tag, so a tag
+      # that disagrees with Cargo.toml would make every install look stale.
+      - name: Tag matches Cargo.toml
+        run: test "$(make -s version)" = "${{ github.ref_name }}"
+
+      - name: Add both macOS targets
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Check
+        run: make check
+
+      - name: Build distribution artifacts
+        run: make dist
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ github.ref_name }}" \
+            --title "duster ${{ github.ref_name }}" \
+            --generate-notes \
+            dist/*.tar.gz dist/checksums.txt

@@ -37,3 +37,6 @@ tfplan
 # Typescript / Javascript
 node_modules/
 
+
+# Rust
+target/

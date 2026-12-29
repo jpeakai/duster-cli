@@ -1,0 +1,12 @@
+# duster preset "many-small-files"
+# Run with: duster --preset many-small-files ~/somewhere
+version: 1
+name: many-small-files
+description: Directories holding the most files directly, whatever their size
+flat: true
+sort: count        # size | count
+top: 25
+min-files: 1000
+exclude:           # name globs; quote any that start with *
+  - .git
+  - '*.photoslibrary'
