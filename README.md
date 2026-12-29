@@ -60,7 +60,7 @@ duster . --json                # machine-readable
 | `-s, --sort size\|count` | Rank by disk usage or by number of files |
 | `-g, --gitignored MODE` | `include` everything (default), `exclude` what git ignores, or count `only` that |
 | `-f, --flat` | Rank every directory by its own direct contents |
-| `-e, --exclude GLOB` | Skip entries whose name matches (`*` and `?`); repeatable |
+| `-e, --exclude GLOB` | Skip entries whose name matches (`*`, `?`, `[abc]`); repeatable |
 | `-m, --min-size SIZE` | Hide rows smaller than `SIZE` (`512K`, `100M`, `1.5G`) |
 | `--min-files N` | Hide rows with fewer than `N` files |
 | `-a, --apparent` | Sum file lengths instead of allocated blocks |

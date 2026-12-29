@@ -51,7 +51,7 @@ duster DIR --json -e .git -e '*.photoslibrary' -m 50M
 | `-s, --sort size\|count` | Rank by disk usage or by number of files. |
 | `-g, --gitignored include\|exclude\|only` | Which files count. Default `include`. |
 | `-f, --flat` | One row per directory, ranked by its own direct contents. |
-| `-e, --exclude GLOB` | Skip entries whose name matches (`*`, `?`). Repeatable. A GLOB containing `/` matches the path below the scan root. |
+| `-e, --exclude GLOB` | Skip entries whose name matches (`*`, `?`, `[abc]`, `[!abc]`; `*` also crosses `/`). Repeatable. A GLOB containing `/` matches the path below the scan root. |
 | `-m, --min-size SIZE` | Hide rows smaller than SIZE (`512K`, `100M`, `1.5G`; 1024-based). |
 | `--min-files N` | Hide rows with fewer than N files. |
 | `-a, --apparent` | Sum file lengths instead of allocated blocks. |
