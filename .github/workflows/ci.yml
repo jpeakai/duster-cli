@@ -25,7 +25,7 @@ jobs:
     name: check (pinned toolchain, Apple Silicon)
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install the pinned toolchain
         run: make setup
       - name: Format, lint, unit coverage gate, all tests
@@ -37,7 +37,7 @@ jobs:
     name: test (Intel)
     runs-on: macos-15-intel
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install the pinned toolchain
         run: make setup
       - name: Tests
@@ -48,7 +48,7 @@ jobs:
     name: test (beta toolchain)
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install the beta toolchain
         run: make setup TOOLCHAIN=beta
       - name: Tests
@@ -61,6 +61,6 @@ jobs:
     name: audit (RustSec advisories)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: cargo audit
         run: make audit
