@@ -126,8 +126,8 @@ exclude:
 - **Presets live in a dotfiles-friendly place:** `$DUSTER_HOME`, else `$XDG_CONFIG_HOME/duster`, else `~/.config/duster`, under `presets/`.
 - **A preset can be a path:** `--preset ./team.yaml` reads that file directly.
 - **Flags override, `--exclude` adds:** anything given alongside `--preset` wins, and extra excludes extend the preset's list.
-- **Mistakes fail loudly:** an unknown key or bad value is an error naming the line, never a silent default.
-- **The YAML is a small subset:** comments, `key: value`, block lists and `[inline, lists]`. Quote values that start with `*`.
+- **Mistakes fail loudly:** an unknown key or bad value is an error naming the key, never a silent default.
+- **It is ordinary YAML:** a mapping of scalars and lists. Quote values that start with `*`, which YAML reads as an alias.
 
 Ready-made presets are in [examples/presets/](examples/presets/).
 
@@ -160,7 +160,7 @@ It checks only when you run it. Duster never phones home on its own.
 
 - macOS only (for now)
 - Precompiled binary (Rust)
-- No third-party libraries: `std` only. Argument parsing, the YAML subset and JSON output are hand-written; `git` answers ignore questions, and the `curl`, `shasum` and `tar` that ship with macOS do the self-update.
+- As few third-party libraries as is reasonable: `std` first, and a crate only for a fundamental primitive that should never be re-implemented. Today that is two: `clap` for arguments and `yaml-rust2` for presets. `git` answers ignore questions, and the `curl`, `shasum` and `tar` that ship with macOS do the self-update.
 - MIT License, Free Open Source Software
 - Binary releases via GitHub Releases
 - The CLI checks for updates via `duster update`

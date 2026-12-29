@@ -22,7 +22,7 @@ COVERAGE_MIN := 80
 COV_DIR := tmp/coverage
 
 .DEFAULT_GOAL := help
-.PHONY: help setup build test test-intel fmt fmt-check lint coverage bench check install dist version clean
+.PHONY: help setup build test test-intel fmt fmt-check lint coverage audit bench check install dist version clean
 
 help: ## List the documented targets.
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "%-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -68,6 +68,17 @@ coverage: ## Fail unless unit tests cover at least COVERAGE_MIN percent of lines
 	@awk -v min=$(COVERAGE_MIN) '/^TOTAL/ { pct = $$(NF-3); sub("%", "", pct); \
 		printf "line coverage: %s%% (minimum %s%%)\n", pct, min; found = 1; exit (pct + 0 < min) } \
 		END { if (!found) { print "no TOTAL line in coverage report"; exit 1 } }' $(COV_DIR)/report.txt
+
+# cargo-audit is cargo's `npm audit`: it checks Cargo.lock against the
+# RustSec advisory database. It is a development tool, not a dependency of
+# duster, and is installed inside the project so nothing global changes.
+AUDIT := tmp/tools/bin/cargo-audit
+
+$(AUDIT):
+	$(CARGO) install cargo-audit --locked --root tmp/tools
+
+audit: $(AUDIT) ## Check every dependency against the RustSec advisory database.
+	$(AUDIT) audit --db tmp/advisory-db --deny warnings
 
 bench: build ## Time scans of a generated tree (results are machine-specific).
 	$(CARGO) bench --locked

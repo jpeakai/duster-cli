@@ -61,7 +61,7 @@ duster DIR --json -e .git -e '*.photoslibrary' -m 50M
 | `-p, --preset NAME` | Start from a saved preset. |
 | `--save-preset NAME` | Save this command's flags as a preset, then run it. |
 
-Short flags cannot be combined: write `-f -a`, not `-fa`.
+Switches take an optional `=false` to override a preset: `--json=false`.
 
 ## Choosing a view
 
@@ -134,8 +134,8 @@ exclude:
 - Stored in `$DUSTER_HOME/presets`, else `$XDG_CONFIG_HOME/duster/presets`, else `~/.config/duster/presets`.
 - `--preset` also takes a file path: any NAME containing `/` or ending `.yaml`.
 - Flags and a PATH given alongside `--preset` override it; `--exclude` adds to its list.
-- `version: 1` is required. An unknown key or bad value is an error naming the line.
-- The YAML is a subset: comments, `key: value`, block lists, `[inline, lists]`. Quote values starting with `*`.
+- `version: 1` is required. An unknown key or bad value is an error naming the key, never a silent default.
+- Any valid YAML mapping of scalars and lists works. Quote values starting with `*` (a bare `*` is a YAML alias).
 - `--save-preset` overwrites a preset of the same name and saves every flag of that command, including `--json`.
 
 ## Other commands

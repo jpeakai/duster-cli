@@ -1,6 +1,6 @@
 [package]
 name = "duster"
-version = "0.1.3"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.101.0"
 description = "Like du, but built for finding and clearing out cruft on macOS"
@@ -8,8 +8,12 @@ license = "MIT"
 repository = "https://github.com/jpeakai/duster-cli"
 readme = "README.md"
 
-# No dependencies, by design: std only. See README "Design Principles".
+# Dependencies are a deliberate, short list. std first; a crate only for a
+# fundamental primitive that must not be re-implemented (argument parsing,
+# YAML). Features are trimmed to keep the tree small. See CONTRIBUTING.md.
 [dependencies]
+clap = { version = "4.6", default-features = false, features = ["std", "help", "usage", "error-context"] }
+yaml-rust2 = { version = "0.13", default-features = false }
 
 # Every lint is an error, never a warning: nothing is left to be ignored.
 [lints.rust]

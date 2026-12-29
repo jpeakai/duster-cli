@@ -251,7 +251,7 @@ fn presets_save_list_and_replay() {
 
     let file = fs::read_to_string(f.root.join("cfg/presets/cruft.yaml")).unwrap();
     assert!(file.contains("gitignored: only\n"), "{file}");
-    assert!(file.contains("exclude:\n  - '*.tmp'\n"), "{file}");
+    assert!(file.contains("exclude:\n  - \"*.tmp\"\n"), "{file}");
 
     // A flag beside --preset overrides the preset.
     let overridden = f.json(&["--preset", "cruft", "--gitignored", "exclude"]);

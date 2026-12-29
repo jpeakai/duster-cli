@@ -6,10 +6,11 @@
 //! 1), `name` and `description`.
 
 use crate::options::{Options, Value};
-use crate::yaml;
+
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
+use yaml_rust2::{Yaml, YamlEmitter, YamlLoader};
 
 #[derive(Debug)]
 pub struct Preset {
@@ -90,31 +91,57 @@ fn resolve(name: &str) -> Result<PathBuf, String> {
     Ok(presets_dir()?.join(format!("{name}.yaml")))
 }
 
+/// A YAML scalar as the text a command-line flag would have carried.
+fn scalar(key: &str, value: &Yaml) -> Result<String, String> {
+    match value {
+        Yaml::String(s) | Yaml::Real(s) => Ok(s.clone()),
+        Yaml::Integer(i) => Ok(i.to_string()),
+        Yaml::Boolean(b) => Ok(b.to_string()),
+        _ => Err(format!("{key}: expected a plain value or a list of them")),
+    }
+}
+
+/// The values one key stands for: a list gives one per item, an empty
+/// value gives none.
+fn values(key: &str, value: &Yaml) -> Result<Vec<String>, String> {
+    match value {
+        Yaml::Array(items) => items.iter().map(|item| scalar(key, item)).collect(),
+        Yaml::Null => Ok(Vec::new()),
+        other => Ok(vec![scalar(key, other)?]),
+    }
+}
+
 pub fn parse(src: &str) -> Result<Preset, String> {
+    let docs = YamlLoader::load_from_str(src).map_err(|e| format!("invalid YAML: {e}"))?;
+    let [Yaml::Hash(map)] = docs.as_slice() else {
+        return Err("expected one YAML mapping of `key: value` settings".into());
+    };
     let mut preset = Preset {
         description: String::new(),
         settings: Vec::new(),
     };
     let mut version_seen = false;
     let mut scratch = Options::default();
-    for e in yaml::parse(src)? {
-        match e.key.as_str() {
+    for (key, value) in map {
+        let key = scalar("a key", key)?;
+        let values = values(&key, value)?;
+        match key.as_str() {
             "version" => {
-                if e.value != "1" {
+                if values != ["1"] {
                     return Err(format!(
-                        "line {}: unsupported preset version {:?} (this duster reads version 1)",
-                        e.line, e.value
+                        "unsupported preset version {:?} (this duster reads version 1)",
+                        values.join(", ")
                     ));
                 }
                 version_seen = true;
             }
             "name" => {}
-            "description" => preset.description = e.value,
+            "description" => preset.description = values.join(" "),
             _ => {
-                scratch
-                    .set(&e.key, &e.value)
-                    .map_err(|m| format!("line {}: {m}", e.line))?;
-                preset.settings.push((e.key, e.value));
+                for value in values {
+                    scratch.set(&key, &value)?;
+                    preset.settings.push((key.clone(), value));
+                }
             }
         }
     }
@@ -134,30 +161,46 @@ pub fn load(name: &str) -> Result<Preset, String> {
     load_file(&resolve(name)?)
 }
 
-pub fn render(name: &str, opts: &Options) -> String {
-    let mut out = format!(
-        "# duster preset \"{name}\" -- written by: duster --save-preset {name}\n\
-         # Run with: duster --preset {name}\n\
-         # Keys are the CLI flag names; flags given alongside --preset override them.\n\
-         version: 1\n\
-         name: {}\n",
-        yaml::quote(name)
-    );
-    for (key, value) in opts.settings() {
+/// A setting's text as the YAML type that reads back as the same text,
+/// so the file says `flat: true` and `top: 20`, not quoted strings.
+fn typed(value: &str) -> Yaml {
+    if let Ok(b) = value.parse::<bool>() {
+        Yaml::Boolean(b)
+    } else if let Ok(i) = value.parse::<i64>() {
+        Yaml::Integer(i)
+    } else {
+        Yaml::String(value.to_string())
+    }
+}
+
+pub fn render(name: &str, opts: &Options) -> Result<String, String> {
+    let key = |k: &str| Yaml::String(k.to_string());
+    let mut map = yaml_rust2::yaml::Hash::new();
+    map.insert(key("version"), Yaml::Integer(1));
+    map.insert(key("name"), Yaml::String(name.to_string()));
+    for (setting, value) in opts.settings() {
         match value {
             Value::Scalar(v) => {
-                let _ = writeln!(out, "{key}: {}", yaml::quote(&v));
+                map.insert(key(setting), typed(&v));
             }
             Value::List(items) if items.is_empty() => {}
             Value::List(items) => {
-                let _ = writeln!(out, "{key}:");
-                for item in items {
-                    let _ = writeln!(out, "  - {}", yaml::quote(&item));
-                }
+                let items = items.into_iter().map(Yaml::String).collect();
+                map.insert(key(setting), Yaml::Array(items));
             }
         }
     }
-    out
+    let mut body = String::new();
+    YamlEmitter::new(&mut body)
+        .dump(&Yaml::Hash(map))
+        .map_err(|e| format!("cannot render preset {name}: {e}"))?;
+    Ok(format!(
+        "# duster preset \"{name}\" -- written by: duster --save-preset {name}\n\
+         # Run with: duster --preset {name}\n\
+         # Keys are the CLI flag names; flags given alongside --preset override them.\n\
+         {}\n",
+        body.trim_start_matches("---\n")
+    ))
 }
 
 /// Writes the preset, replacing any earlier one of the same name.
@@ -173,7 +216,7 @@ fn save_in(dir: &Path, name: &str, opts: &Options) -> Result<PathBuf, String> {
     }
     fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     let path = dir.join(format!("{name}.yaml"));
-    fs::write(&path, render(name, opts))
+    fs::write(&path, render(name, opts)?)
         .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     Ok(path)
 }
@@ -266,7 +309,7 @@ mod tests {
         ] {
             opts.set(k, v).unwrap();
         }
-        let text = render("big-ignored", &opts);
+        let text = render("big-ignored", &opts).unwrap();
         let mut back = Options::default();
         parse(&text).unwrap().apply(&mut back).unwrap();
         assert_eq!(opts, back);
@@ -275,9 +318,16 @@ mod tests {
     #[test]
     fn strict_about_version_and_keys() {
         assert!(parse("depth: 2\n").unwrap_err().contains("version"));
-        assert!(parse("version: 2\n").unwrap_err().contains("line 1"));
+        assert!(
+            parse("version: 2\n")
+                .unwrap_err()
+                .contains("unsupported preset version")
+        );
         let err = parse("version: 1\ncolour: red\n").unwrap_err();
-        assert!(err.contains("line 2") && err.contains("colour"), "{err}");
+        assert!(
+            err.contains("unknown setting") && err.contains("colour"),
+            "{err}"
+        );
         let p = parse("version: 1\nname: x\ndescription: hello there\ndepth: 2\n").unwrap();
         assert_eq!(p.description, "hello there");
         assert_eq!(p.settings, vec![("depth".to_string(), "2".to_string())]);
@@ -340,7 +390,7 @@ mod storage_tests {
         );
         testutil::write(&dir, "bad.yaml", b"version: 1\ncolour: red\n");
         let err = load_file(&dir.join("bad.yaml")).unwrap_err();
-        assert!(err.contains("bad.yaml: line 2"), "{err}");
+        assert!(err.contains("bad.yaml: unknown setting"), "{err}");
         assert!(
             load("no spaces allowed")
                 .unwrap_err()
@@ -387,5 +437,85 @@ mod storage_tests {
             "{}",
             dir.display()
         );
+    }
+}
+
+#[cfg(test)]
+mod yaml_tests {
+    use super::*;
+
+    fn settings(src: &str) -> Vec<(String, String)> {
+        parse(src).unwrap().settings
+    }
+
+    fn pair(k: &str, v: &str) -> (String, String) {
+        (k.to_string(), v.to_string())
+    }
+
+    #[test]
+    fn yaml_types_become_the_text_a_flag_would_carry() {
+        let src = "version: 1\ndepth: 3\nflat: true\nmin-size: 1.5G\npath: ~/code\n\
+                   exclude:\n  - .git\n  - '*.log'\n";
+        assert_eq!(
+            settings(src),
+            vec![
+                pair("depth", "3"),
+                pair("flat", "true"),
+                pair("min-size", "1.5G"),
+                pair("path", "~/code"),
+                pair("exclude", ".git"),
+                pair("exclude", "*.log"),
+            ]
+        );
+        assert_eq!(
+            settings("version: 1\nexclude: [a, \"b c\"]\n"),
+            vec![pair("exclude", "a"), pair("exclude", "b c")]
+        );
+        assert_eq!(settings("version: 1\nexclude:\n"), vec![], "empty list");
+        assert_eq!(settings("# only a comment\nversion: 1\n"), vec![]);
+    }
+
+    #[test]
+    fn malformed_documents_are_errors() {
+        for (src, expected) in [
+            ("", "expected one YAML mapping"),
+            ("- just\n- a list\n", "expected one YAML mapping"),
+            ("version: 1\ndepth: {a: 1}\n", "expected a plain value"),
+            (
+                "version: 1\nexclude:\n  - [nested]\n",
+                "expected a plain value",
+            ),
+            ("version: 1\ndepth: [unclosed\n", "invalid YAML"),
+            ("version: 1\nflat: yes\n", "expected true or false"),
+            ("version: [1, 2]\n", "unsupported preset version"),
+        ] {
+            let err = parse(src).unwrap_err();
+            assert!(err.contains(expected), "{src:?} gave {err:?}");
+        }
+    }
+
+    #[test]
+    fn rendered_presets_are_typed_and_quote_what_needs_quoting() {
+        let mut opts = Options::default();
+        opts.set("gitignored", "only").unwrap();
+        opts.set("flat", "true").unwrap();
+        opts.set("exclude", "*.tmp").unwrap();
+        opts.set("path", "~/my code").unwrap();
+        let text = render("cruft", &opts).unwrap();
+        assert!(text.starts_with("# duster preset \"cruft\""), "{text}");
+        for line in [
+            "\nversion: 1\n",
+            "\nname: cruft\n",
+            "\ngitignored: only\n",
+            "\nflat: true\n",
+            "\ntop: 20\n",
+            "\nmin-size: 0\n",
+        ] {
+            assert!(text.contains(line), "{line:?} missing from:\n{text}");
+        }
+        assert!(text.ends_with('\n') && !text.contains("---"), "{text}");
+        let mut back = Options::default();
+        parse(&text).unwrap().apply(&mut back).unwrap();
+        assert_eq!(back, opts);
     }
 }

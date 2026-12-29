@@ -6,6 +6,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Advisories are published without any change here, so audit weekly too.
+  schedule:
+    - cron: "17 3 * * 1"
 
 permissions:
   contents: read
@@ -50,3 +53,14 @@ jobs:
         run: make setup TOOLCHAIN=beta
       - name: Tests
         run: make test TOOLCHAIN=beta
+
+  # cargo audit only reads Cargo.lock, so it runs on Linux and never waits
+  # for a macOS runner. `--deny warnings` also fails on unmaintained or
+  # yanked crates, not only on vulnerabilities.
+  audit:
+    name: audit (RustSec advisories)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: cargo audit
+        run: make audit

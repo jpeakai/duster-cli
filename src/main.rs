@@ -15,7 +15,6 @@ mod size;
 #[cfg(test)]
 mod testutil;
 mod update;
-mod yaml;
 
 use std::path::PathBuf;
 
@@ -50,13 +49,7 @@ fn main() {
     unsafe { signal(SIGPIPE, 0) };
 
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let command = match cli::parse(&args) {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("duster: {e}");
-            std::process::exit(2);
-        }
-    };
+    let command = cli::parse(&args).unwrap_or_else(|e| e.exit());
     let code = match run(command) {
         Ok(code) => code,
         Err(e) => {
@@ -69,10 +62,6 @@ fn main() {
 
 fn run(command: cli::Command) -> Result<i32, String> {
     match command {
-        cli::Command::Help => {
-            print!("{}", cli::HELP);
-            Ok(0)
-        }
         cli::Command::Version => {
             println!("{}", version_string());
             Ok(0)

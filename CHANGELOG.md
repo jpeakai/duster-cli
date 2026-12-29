@@ -3,6 +3,25 @@
 All notable changes to duster are recorded here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] - 2026-12-29
+
+### Changed
+
+- Argument parsing is now `clap`, replacing a hand-written parser. `--help` is generated, each subcommand has its own `--help`, and usage errors follow clap's format. Exit status 2 for misuse is unchanged.
+- Presets are parsed and written by `yaml-rust2`, replacing a hand-written YAML subset. Any valid YAML mapping of scalars and lists is accepted.
+- Short switches can be combined: `-fa`.
+- A preset error names the offending key. It no longer carries a line number.
+- Saved presets quote strings with double quotes.
+- The dependency policy changed from "no third-party crates" to "`std` first, and a crate only for a fundamental primitive". duster now depends on two crates directly and ten in total.
+
+### Added
+
+- `make audit` and a CI job run `cargo audit` against the RustSec advisory database on every push and weekly.
+
+### Removed
+
+- The hidden `duster scan` alias and the `duster help`-only help text; clap provides `duster help [COMMAND]`.
+
 ## [0.1.3] - 2026-12-29
 
 ### Fixed
@@ -51,6 +70,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `duster update`: checksum-verified self-update from GitHub Releases.
 - `duster doctor`: checks the install and its environment.
 
+[0.2.0]: https://github.com/jpeakai/duster-cli/compare/v0.1.3...v0.2.0
 [0.1.3]: https://github.com/jpeakai/duster-cli/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/jpeakai/duster-cli/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/jpeakai/duster-cli/compare/v0.1.0...v0.1.1

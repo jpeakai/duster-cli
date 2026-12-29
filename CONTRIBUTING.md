@@ -17,7 +17,8 @@ The toolchain is pinned in `rust-toolchain.toml`. The Makefile puts it first on 
 
 ## House rules
 
-- **No third-party crates.** duster is `std` only. A change that needs a dependency needs a conversation first.
+- **`std` first, then as few crates as is reasonable.** Never re-implement a fundamental primitive (argument parsing, YAML): adopt the established crate, with features trimmed. Everything else stays `std`. A new dependency needs a conversation first, and evidence: how widely it is used, who maintains it, when it last shipped, and what it pulls in.
+- **Every dependency is audited.** `make audit` checks `Cargo.lock` against the RustSec advisory database; CI runs it on every push and weekly.
 - **Every lint is an error.** `Cargo.toml` denies `rustc` warnings, `clippy::all` and `clippy::pedantic`. Fix the code; do not lower the level.
 - **Functions stay under a cognitive complexity of 15** (`clippy.toml`). Split a function that crosses it.
 - **Exceptions are `#[expect(..., reason = "...")]`, never `#[allow]`.** `expect` fails the build once the exception is no longer needed, and the reason is mandatory.
@@ -43,8 +44,8 @@ Numbers are wall-clock and machine-specific: compare before and after on the sam
 
 ## Keeping the docs in step
 
-Three hand-written texts describe the flags: `duster --help` (`src/cli.rs`), the agent skill (`src/agentskill.md`) and the README.
-A test fails if a flag exists in the parser but is missing from the first two. The README is on you.
+Three texts describe the flags: the help strings in `src/cli.rs` (clap generates `--help` from them), the agent skill (`src/agentskill.md`) and the README.
+A test fails if a flag exists in the parser but is missing from the agent skill. The README is on you.
 
 Add a line to `CHANGELOG.md` for anything a user would notice.
 
