@@ -49,7 +49,7 @@ A rule a tool enforces is a pointer to that tool's config here, never restated p
 ### Dependencies
 
 - **`std` first, then as few crates as is reasonable.**
-- **Never re-implement a fundamental primitive** (argument parsing, YAML): adopt the established crate, with features trimmed.
+- **Never re-implement a fundamental primitive** (argument parsing, YAML, JSON): adopt the established crate, with features trimmed.
 - **A new dependency needs evidence first:** how widely it is used, who maintains it, when it last shipped, and what it pulls in.
 - **Every dependency is audited.** `make audit` checks `Cargo.lock` against the RustSec advisory database; CI runs it on every push and weekly.
 

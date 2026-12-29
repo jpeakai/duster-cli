@@ -3,6 +3,7 @@
 use crate::options::{GitMode, Options, Sort};
 use crate::scan::Scan;
 use crate::size;
+use serde_json::{Value, json};
 use std::fmt::Write as _;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -212,26 +213,6 @@ fn flat_rows(scan: &Scan, opts: &Options) -> Vec<Row> {
     rows
 }
 
-fn json_string(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push('"');
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => {
-                let _ = write!(out, "\\u{:04x}", c as u32);
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
-
 /// The report for a finished scan, as a text table or as JSON.
 pub fn render(scan: &Scan, opts: &Options) -> String {
     let rows = if opts.flat {
@@ -287,45 +268,41 @@ fn render_text(scan: &Scan, opts: &Options, rows: &[Row]) -> String {
     out
 }
 
+fn row_json(row: &Row) -> Value {
+    let kind = match row.kind {
+        Kind::Dir => "dir",
+        Kind::File => "file",
+        Kind::More => "more",
+    };
+    let mut value = json!({
+        "path": row.path,
+        "kind": kind,
+        "bytes": row.bytes,
+        "files": row.files,
+        "depth": row.depth,
+        "gitignored": row.ignored,
+    });
+    if row.kind == Kind::More {
+        value["hidden"] = json!(row.hidden);
+    }
+    value
+}
+
+/// One line of compact JSON. `serde_json` writes an object's keys in
+/// alphabetical order; rows keep their display order.
 fn render_json(scan: &Scan, opts: &Options, rows: &[Row]) -> String {
     let root = &scan.nodes[0];
-    let mut out = String::new();
-    let _ = write!(
-        out,
-        "{{\"path\":{},\"view\":\"{}\",\"gitignored\":\"{}\",\"sort\":\"{}\",\"total_bytes\":{},\"total_files\":{},\"errors\":{},\"rows\":[",
-        json_string(&root.name),
-        if opts.flat { "flat" } else { "tree" },
-        opts.gitignored_name(),
-        opts.sort_name(),
-        root.total_bytes,
-        root.total_files,
-        scan.errors.len()
-    );
-    for (i, row) in rows.iter().enumerate() {
-        if i > 0 {
-            out.push(',');
-        }
-        let kind = match row.kind {
-            Kind::Dir => "dir",
-            Kind::File => "file",
-            Kind::More => "more",
-        };
-        let _ = write!(
-            out,
-            "\n{{\"path\":{},\"kind\":\"{kind}\",\"bytes\":{},\"files\":{},\"depth\":{},\"gitignored\":{}",
-            json_string(&row.path),
-            row.bytes,
-            row.files,
-            row.depth,
-            row.ignored
-        );
-        if row.kind == Kind::More {
-            let _ = write!(out, ",\"hidden\":{}", row.hidden);
-        }
-        out.push('}');
-    }
-    out.push_str("\n]}\n");
-    out
+    let report = json!({
+        "path": root.name,
+        "view": if opts.flat { "flat" } else { "tree" },
+        "gitignored": opts.gitignored_name(),
+        "sort": opts.sort_name(),
+        "total_bytes": root.total_bytes,
+        "total_files": root.total_files,
+        "errors": scan.errors.len(),
+        "rows": rows.iter().map(row_json).collect::<Vec<Value>>(),
+    });
+    format!("{report}\n")
 }
 
 /// What to say on stderr about unreadable paths, or `None` when every
@@ -357,16 +334,6 @@ pub fn render_errors(scan: &Scan, opts: &Options) -> Option<String> {
         );
     }
     Some(out)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::json_string;
-
-    #[test]
-    fn json_escaping() {
-        assert_eq!(json_string("a\"b\\c\n\u{1}"), "\"a\\\"b\\\\c\\n\\u0001\"");
-    }
 }
 
 #[cfg(test)]
@@ -492,27 +459,59 @@ mod render_tests {
     #[test]
     fn json_carries_totals_rows_and_the_remainder() {
         let text = rendered("report-json", &[("json", "true"), ("top", "2")]);
-        assert!(text.starts_with("{\"path\":\"/"), "{text}");
-        assert!(
-            text.contains("\"view\":\"tree\",\"gitignored\":\"include\",\"sort\":\"size\",\"total_bytes\":8427,\"total_files\":58,\"errors\":0,\"rows\":["),
-            "{text}"
-        );
-        assert!(
-            text.contains("{\"path\":\"nested/\",\"kind\":\"dir\",\"bytes\":4307,\"files\":3,\"depth\":1,\"gitignored\":false}"),
-            "{text}"
-        );
-        assert!(
-            text.contains("{\"path\":\".\",\"kind\":\"more\",\"bytes\":1120,\"files\":53,\"depth\":1,\"gitignored\":false,\"hidden\":4}"),
-            "{text}"
-        );
-        assert!(text.ends_with("\n]}\n"), "{text}");
+        assert!(text.ends_with("}\n"), "{text}");
+        assert_eq!(text.lines().count(), 1, "{text}");
+        let report: Value = serde_json::from_str(&text).unwrap();
+        assert!(report["path"].as_str().unwrap().starts_with('/'), "{text}");
+        assert_eq!(report["view"], "tree");
+        assert_eq!(report["gitignored"], "include");
+        assert_eq!(report["sort"], "size");
+        assert_eq!(report["total_bytes"], 8427);
+        assert_eq!(report["total_files"], 58);
+        assert_eq!(report["errors"], 0);
+        let rows = report["rows"].as_array().unwrap();
+        assert!(rows.contains(&json!({
+            "path": "nested/", "kind": "dir", "bytes": 4307, "files": 3,
+            "depth": 1, "gitignored": false
+        })));
+        assert!(rows.contains(&json!({
+            "path": ".", "kind": "more", "bytes": 1120, "files": 53,
+            "depth": 1, "gitignored": false, "hidden": 4
+        })));
+
         let files = rendered("report-json-files", &[("json", "true")]);
-        assert!(
-            files.contains("{\"path\":\"debug.log\",\"kind\":\"file\",\"bytes\":500,\"files\":1,"),
-            "{files}"
-        );
+        let files: Value = serde_json::from_str(&files).unwrap();
+        let log = files["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["path"] == "debug.log")
+            .unwrap();
+        assert_eq!(log["kind"], "file");
+        assert_eq!(log["bytes"], 500);
+        assert_eq!(log["files"], 1);
+
         let flat = rendered("report-json-flat", &[("json", "true"), ("flat", "true")]);
-        assert!(flat.contains("\"view\":\"flat\""), "{flat}");
+        let flat: Value = serde_json::from_str(&flat).unwrap();
+        assert_eq!(flat["view"], "flat");
+    }
+
+    #[test]
+    fn json_escapes_awkward_names() {
+        let root = testutil::scratch("report-json-escape");
+        testutil::fill(&root, "quote\"back\\slash\nline/f", 10);
+        let mut opts = Options::default();
+        opts.set("json", "true").unwrap();
+        opts.set("apparent", "true").unwrap();
+        let text = render(&scan::scan(&root, &opts).unwrap(), &opts);
+        assert_eq!(text.lines().count(), 1, "{text}");
+        let report: Value = serde_json::from_str(&text).unwrap();
+        let rows = report["rows"].as_array().unwrap();
+        assert!(
+            rows.iter()
+                .any(|row| row["path"] == "quote\"back\\slash\nline/"),
+            "{text}"
+        );
     }
 
     #[test]

@@ -4,6 +4,7 @@
 //! `--apparent` makes sizes exact (file lengths), so assertions do not
 //! depend on the filesystem's block size.
 
+use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -102,105 +103,116 @@ fn hermetic(command: &mut Command) -> &mut Command {
         .env("GIT_CONFIG_NOSYSTEM", "1")
 }
 
-fn row(path: &str, kind: &str, bytes: u64, files: u64) -> String {
-    format!("{{\"path\":\"{path}\",\"kind\":\"{kind}\",\"bytes\":{bytes},\"files\":{files},")
+fn parse(out: &str) -> Value {
+    serde_json::from_str(out).unwrap_or_else(|e| panic!("not JSON ({e}): {out}"))
+}
+
+fn rows(report: &Value) -> &Vec<Value> {
+    report["rows"].as_array().unwrap()
+}
+
+/// Where the row for `path` sits in display order.
+fn position(report: &Value, path: &str) -> Option<usize> {
+    rows(report).iter().position(|row| row["path"] == path)
+}
+
+/// True when a row with exactly these fields exists (other fields are free).
+fn has_row(report: &Value, path: &str, kind: &str, bytes: u64, files: u64) -> bool {
+    rows(report).iter().any(|row| {
+        row["path"] == path && row["kind"] == kind && row["bytes"] == bytes && row["files"] == files
+    })
+}
+
+fn totals(report: &Value) -> (u64, u64) {
+    (
+        report["total_bytes"].as_u64().unwrap(),
+        report["total_files"].as_u64().unwrap(),
+    )
 }
 
 #[test]
 fn include_counts_everything() {
     let f = Fixture::new("include");
-    let out = f.json(&["--apparent", "--json", "--exclude", ".git", "-d", "2"]);
+    let out = parse(&f.json(&["--apparent", "--json", "--exclude", ".git", "-d", "2"]));
     let gitignores = 20 + 7;
     let total = 100 + 500 + 3000 + 500 + 4000 + 300 + gitignores;
-    assert!(
-        out.contains(&format!("\"total_bytes\":{total},\"total_files\":58,")),
-        "{out}"
-    );
-    assert!(out.contains(&row("nested/", "dir", 4307, 3)), "{out}");
-    assert!(out.contains(&row("nested/build/", "dir", 4000, 1)), "{out}");
-    assert!(out.contains(&row("node_modules/", "dir", 3000, 2)), "{out}");
-    assert!(out.contains(&row("debug.log", "file", 500, 1)), "{out}");
+    assert_eq!(totals(&out), (total, 58), "{out}");
+    assert!(has_row(&out, "nested/", "dir", 4307, 3), "{out}");
+    assert!(has_row(&out, "nested/build/", "dir", 4000, 1), "{out}");
+    assert!(has_row(&out, "node_modules/", "dir", 3000, 2), "{out}");
+    assert!(has_row(&out, "debug.log", "file", 500, 1), "{out}");
     // Biggest first.
-    assert!(out.find("nested/").unwrap() < out.find("node_modules/").unwrap());
+    assert!(position(&out, "nested/").unwrap() < position(&out, "node_modules/").unwrap());
 }
 
 #[test]
 fn only_finds_gitignored_across_nested_repositories() {
     let f = Fixture::new("only");
-    let out = f.json(&["--gitignored", "only", "--flat", "--apparent", "--json"]);
-    assert!(
-        out.contains("\"total_bytes\":7500,\"total_files\":4,"),
-        "{out}"
-    );
-    let build = format!(
-        "{}\"depth\":2,\"gitignored\":true}}",
-        row("nested/build/", "dir", 4000, 1)
-    );
-    let modules = format!(
-        "{}\"depth\":1,\"gitignored\":true}}",
-        row("node_modules/", "dir", 3000, 2)
-    );
+    let out = parse(&f.json(&["--gitignored", "only", "--flat", "--apparent", "--json"]));
+    assert_eq!(totals(&out), (7500, 4), "{out}");
+    let build = json!({
+        "path": "nested/build/", "kind": "dir", "bytes": 4000, "files": 1,
+        "depth": 2, "gitignored": true
+    });
+    let modules = json!({
+        "path": "node_modules/", "kind": "dir", "bytes": 3000, "files": 2,
+        "depth": 1, "gitignored": true
+    });
     // debug.log is an ignored file in a directory that is not itself ignored.
-    let loose = format!(
-        "{}\"depth\":0,\"gitignored\":false}}",
-        row(".", "dir", 500, 1)
-    );
-    for expected in [&build, &modules, &loose] {
-        assert!(
-            out.contains(expected.as_str()),
-            "missing {expected} in {out}"
-        );
-    }
-    assert!(out.find(&build).unwrap() < out.find(&modules).unwrap());
-    assert!(out.find(&modules).unwrap() < out.find(&loose).unwrap());
+    let loose = json!({
+        "path": ".", "kind": "dir", "bytes": 500, "files": 1,
+        "depth": 0, "gitignored": false
+    });
+    let at = |expected: &Value| {
+        rows(&out)
+            .iter()
+            .position(|row| row == expected)
+            .unwrap_or_else(|| panic!("missing {expected} in {out}"))
+    };
+    assert!(at(&build) < at(&modules));
+    assert!(at(&modules) < at(&loose));
     // A collapsed directory's children are not listed separately.
-    assert!(!out.contains("node_modules/a/"), "{out}");
+    assert!(position(&out, "node_modules/a/").is_none(), "{out}");
 }
 
 #[test]
 fn exclude_drops_gitignored() {
     let f = Fixture::new("exclude");
-    let out = f.json(&["-g", "exclude", "--apparent", "--json", "-e", ".git"]);
-    assert!(
-        out.contains("\"total_bytes\":927,\"total_files\":54,"),
-        "{out}"
-    );
-    assert!(!out.contains("node_modules"), "{out}");
-    assert!(!out.contains("debug.log"), "{out}");
-    assert!(out.contains(&row("nested/", "dir", 307, 2)), "{out}");
+    let text = f.json(&["-g", "exclude", "--apparent", "--json", "-e", ".git"]);
+    let out = parse(&text);
+    assert_eq!(totals(&out), (927, 54), "{out}");
+    assert!(!text.contains("node_modules"), "{out}");
+    assert!(!text.contains("debug.log"), "{out}");
+    assert!(has_row(&out, "nested/", "dir", 307, 2), "{out}");
 }
 
 #[test]
 fn sort_by_count_surfaces_many_small_files() {
     let f = Fixture::new("count");
     let args = ["--apparent", "--json", "-e", ".git", "--sort"];
-    let by_count = f.json(&[&args[..], &["count"]].concat());
-    let by_size = f.json(&[&args[..], &["size"]].concat());
-    let many = row("many/", "dir", 500, 50);
-    let nested = row("nested/", "dir", 4307, 3);
-    assert!(by_count.find(&many).unwrap() < by_count.find(&nested).unwrap());
-    assert!(by_size.find(&nested).unwrap() < by_size.find(&many).unwrap());
+    let by_count = parse(&f.json(&[&args[..], &["count"]].concat()));
+    let by_size = parse(&f.json(&[&args[..], &["size"]].concat()));
+    assert!(has_row(&by_count, "many/", "dir", 500, 50), "{by_count}");
+    assert!(has_row(&by_size, "nested/", "dir", 4307, 3), "{by_size}");
+    assert!(position(&by_count, "many/").unwrap() < position(&by_count, "nested/").unwrap());
+    assert!(position(&by_size, "nested/").unwrap() < position(&by_size, "many/").unwrap());
 }
 
 #[test]
 fn top_and_min_size_trim_rows() {
     let f = Fixture::new("trim");
-    let out = f.json(&["--apparent", "--json", "-e", ".git", "--top", "2"]);
-    assert_eq!(out.matches("\"kind\":\"dir\"").count(), 3, "{out}"); // root + 2
-    assert!(
-        out.contains("\"kind\":\"more\",\"bytes\":1120,\"files\":53,"),
-        "{out}"
-    );
-    assert!(out.contains("\"hidden\":4}"), "{out}");
-    let out = f.json(&["--apparent", "--json", "-e", ".git", "--min-size", "1K"]);
-    assert!(
-        out.contains("nested/") && out.contains("node_modules/"),
-        "{out}"
-    );
-    assert!(
-        !out.contains("many/") && !out.contains("debug.log"),
-        "{out}"
-    );
+    let out = parse(&f.json(&["--apparent", "--json", "-e", ".git", "--top", "2"]));
+    let dirs = rows(&out).iter().filter(|row| row["kind"] == "dir").count();
+    assert_eq!(dirs, 3, "{out}"); // root + 2
+    let more = rows(&out).iter().find(|row| row["kind"] == "more").unwrap();
+    assert_eq!(more["bytes"], 1120, "{out}");
+    assert_eq!(more["files"], 53, "{out}");
+    assert_eq!(more["hidden"], 4, "{out}");
+    let out = parse(&f.json(&["--apparent", "--json", "-e", ".git", "--min-size", "1K"]));
+    assert!(position(&out, "nested/").is_some(), "{out}");
+    assert!(position(&out, "node_modules/").is_some(), "{out}");
+    assert!(position(&out, "many/").is_none(), "{out}");
+    assert!(position(&out, "debug.log").is_none(), "{out}");
 }
 
 #[test]
@@ -228,8 +240,11 @@ fn scanning_inside_a_repository_uses_its_ignores() {
             "{sub} {mode}: {}",
             String::from_utf8_lossy(&out.stderr)
         );
-        let expected = format!("\"total_bytes\":{bytes},\"total_files\":{files},");
-        assert!(text.contains(&expected), "{sub} {mode}: {text}");
+        assert_eq!(
+            totals(&parse(&text)),
+            (bytes, files),
+            "{sub} {mode}: {text}"
+        );
     }
 }
 
@@ -255,10 +270,7 @@ fn presets_save_list_and_replay() {
 
     // A flag beside --preset overrides the preset.
     let overridden = f.json(&["--preset", "cruft", "--gitignored", "exclude"]);
-    assert!(
-        overridden.contains("\"gitignored\":\"exclude\""),
-        "{overridden}"
-    );
+    assert_eq!(parse(&overridden)["gitignored"], "exclude", "{overridden}");
 
     let list = hermetic(
         Command::new(BIN)
@@ -287,7 +299,7 @@ fn unreadable_directories_are_reported_and_exit_1() {
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("many"));
-    assert!(String::from_utf8_lossy(&out.stdout).contains("\"errors\":1,"));
+    assert_eq!(parse(&String::from_utf8_lossy(&out.stdout))["errors"], 1);
 }
 
 #[test]
