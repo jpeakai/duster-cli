@@ -32,7 +32,7 @@ Run every command from the project root, through the Makefile. Never `cd` away f
 | `tests/cli.rs` | End-to-end tests against the real binary |
 | `benches/scan.rs` | The benchmark harness |
 | `examples/presets/` | Example Preset files |
-| `docs/` | Documentation conventions |
+| `docs/` | Documentation conventions, and the logo files in `docs/assets/` |
 | `.github/` | CI, release and Dependabot configuration |
 | `tmp/` | Scratch, fixtures and local tools; ignored by git |
 
