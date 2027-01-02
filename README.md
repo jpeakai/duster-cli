@@ -1,5 +1,10 @@
 # Duster
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
+  <img src="docs/assets/logo-light.svg" alt="duster logo: a feather duster sweeping cobwebs off a folder" width="420">
+</picture>
+
 Like the `du` CLI, but built to find the cruft worth cleaning out.
 
 ```console

@@ -35,6 +35,7 @@ This table is the misplacement oracle: content that does not match its row's cha
 | `SECURITY.md` | How to report a vulnerability and which versions are supported | Users | The reporting route changes |
 | `LICENSE` | The licence text | Everyone | Never |
 | `docs/CONVENTIONS.md` | This file: the documentation dialect | Both | A doc is added, moved or re-chartered |
+| `docs/assets/` | Logo and image files: `logo-light.svg` and `logo-dark.svg` are named for the background they sit on | Both | The logo changes |
 | `examples/presets/` | Runnable preset files that double as format reference | Users | A preset key is added or changes meaning |
 | `src/agentskill.md` | Not repository documentation: the agent skill compiled into the binary and printed by `duster agentskill` | Agents using the CLI | A flag, the JSON contract or an exit code changes |
 | `.github/` | Workflows and Dependabot config | CI | The pipeline changes |
